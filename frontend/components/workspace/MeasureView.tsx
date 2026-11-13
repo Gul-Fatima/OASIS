@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Disclosure, DisclosureStack } from "@/components/Disclosure";
 import { Sparkline } from "@/components/workspace/Sparkline";
-import { GuidanceBar, StageHeader, StageSteps, WorkspaceBar } from "@/components/workspace/StageChrome";
+import { StageHeader } from "@/components/workspace/StageChrome";
 import { useWorkspace, targetName } from "@/components/workspace/WorkspaceContext";
 import {
   Alert,
@@ -23,7 +23,6 @@ import {
   KeyValue,
   Spinner,
   buttonDanger,
-  buttonGhost,
   buttonPrimary,
   inputClass,
 } from "@/components/ui";
@@ -183,43 +182,6 @@ export function MeasureView() {
         title="Measure real energy use"
         description="Run the project under CodeCarbon. This baseline is what candidates are compared against."
       />
-      <StageSteps current="measure" />
-      <WorkspaceBar disabled={running} />
-
-      {baseline && !running ? (
-        <GuidanceBar
-          message={
-            <>
-              Baseline: <strong>{formatEnergy(baseline.energy_consumed)}</strong> over{" "}
-              <strong>{formatDuration(baseline.execution_time_seconds)}</strong>. Generate
-              candidate fixes next.
-            </>
-          }
-          action={
-            <Link href="/workspace/improve" className={buttonPrimary}>
-              Generate candidates →
-            </Link>
-          }
-        />
-      ) : (
-        <GuidanceBar
-          tone={running ? "info" : "muted"}
-          eyebrow={running ? "Measuring" : "Before you start"}
-          message={
-            running
-              ? "Leave the machine idle where possible — background load is measured too."
-              : "Choose the project and the command that runs it."
-          }
-          action={
-            scan ? (
-              <Link href="/workspace/scan" className={buttonGhost}>
-                Back to scan
-              </Link>
-            ) : undefined
-          }
-        />
-      )}
-
       <Card className="mb-5">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <label className="block">
@@ -277,6 +239,10 @@ export function MeasureView() {
             </span>
           </label>
         </div>
+
+        <p className="mt-3 rounded-lg border border-line bg-surface-2/40 px-3 py-2 text-[11px] leading-relaxed text-muted">
+          OASIS launches this command in the selected folder and samples machine-level energy while it runs. Continuous mode is for long-running commands such as a Python web server; it does not attach to a process started elsewhere.
+        </p>
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
@@ -506,14 +472,15 @@ export function MeasureView() {
         </DisclosureStack>
       ) : null}
 
-      {baseline && improve ? (
-        <p className="mt-4 text-xs text-muted">
-          Candidates already exist for this workspace —{" "}
-          <Link href="/workspace/improve" className="font-medium text-accent hover:underline">
-            review them
+      {baseline && !running ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3">
+          <p className="text-sm text-ink">
+            {improve ? "Candidate results are ready for review." : "Baseline saved. Continue when you are ready."}
+          </p>
+          <Link href={improve ? "/workspace/decide" : "/workspace/improve"} className="text-sm font-semibold text-accent hover:underline">
+            {improve ? "Review candidates" : "Continue to improve"}
           </Link>
-          .
-        </p>
+        </div>
       ) : null}
     </>
   );

@@ -146,7 +146,18 @@ export async function streamPost(
 
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        if (signal?.aborted) return;
+        throw new ApiError(
+          response.status,
+          `The backend accepted ${path} with HTTP ${response.status}, but the response stream disconnected while being read. ` +
+            `Check the backend log for a streaming error. (${error instanceof Error ? error.message : String(error)})`,
+        );
+      }
+      const { done, value } = chunk;
       if (done) break;
 
       buffer += decoder.decode(value, { stream: true });

@@ -85,6 +85,10 @@ export type WorkspaceSettings = {
 
 export type ScanResult = {
   filePath: string;
+  scope?: "file" | "project";
+  analyzedFiles?: number;
+  failedFiles?: number;
+  truncated?: boolean;
   language: string;
   lineCount: number;
   functionCount: number;

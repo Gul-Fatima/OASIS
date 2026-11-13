@@ -7,7 +7,7 @@
  * needs the issues, the strategy for each, and the prompt.
  */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   Alert,
@@ -27,6 +27,7 @@ type SelectedFile = {
   name: string;
   source: string;
   size: number;
+  filePath?: string;
 };
 
 function formatSize(bytes: number): string {
@@ -45,6 +46,20 @@ export function OptimizeView() {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const handledPath = useRef(false);
+
+  useEffect(() => {
+    const filePath = new URLSearchParams(window.location.search).get("file_path")?.trim();
+    if (!filePath || handledPath.current) return;
+    handledPath.current = true;
+    if (!filePath.toLowerCase().endsWith(".py")) {
+      setError("Prompt Lab fallback is available for Python files only.");
+      return;
+    }
+    const name = filePath.split(/[\\/]/).pop() || filePath;
+    setFile({ name, source: "", size: 0, filePath });
+    void analyzePath(filePath, name);
+  }, []);
 
   async function selectFile(next: File) {
     try {
@@ -69,9 +84,27 @@ export function OptimizeView() {
     setCopied(false);
 
     try {
+      const body = file.filePath
+        ? { file_path: file.filePath, filename: file.name }
+        : { source: file.source, filename: file.name };
+      const response = await apiPost<OptimizeResponse>("/api/optimize", body);
+      setResult(response);
+    } catch (caught) {
+      setResult(null);
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function analyzePath(filePath: string, filename: string) {
+    setLoading(true);
+    setError(null);
+    setCopied(false);
+    try {
       const response = await apiPost<OptimizeResponse>("/api/optimize", {
-        source: file.source,
-        filename: file.name,
+        file_path: filePath,
+        filename,
       });
       setResult(response);
     } catch (caught) {
@@ -136,7 +169,7 @@ export function OptimizeView() {
             {file ? (
               <>
                 <p className="truncate text-sm font-semibold text-ink">{file.name}</p>
-                <p className="mt-0.5 text-xs text-muted">{formatSize(file.size)}</p>
+                <p className="mt-0.5 text-xs text-muted">{file.filePath ? "Loaded from the OASIS backend machine" : formatSize(file.size)}</p>
               </>
             ) : (
               <>

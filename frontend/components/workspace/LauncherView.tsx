@@ -1,298 +1,94 @@
 "use client";
 
-/**
- * Workspace launcher (the home dashboard).
- *
- * Replaces the previous mock project cards. It shows the real state of the
- * four-stage workflow, one obvious next action, and the recorded decisions —
- * so the user always knows where they are without reading a page of prose.
- */
-
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { useWorkspace, STAGES, targetName } from "@/components/workspace/WorkspaceContext";
-import {
-  Alert,
-  Badge,
-  Card,
-  EmptyState,
-  PageHeader,
-  Spinner,
-  buttonGhost,
-  buttonPrimary,
-  inputClass,
-} from "@/components/ui";
-import { apiGet } from "@/lib/api";
-import { formatSignedPercent, shortId } from "@/lib/format";
-import type { DecisionRecord } from "@/lib/types";
+import { Card, inputClass, buttonPrimary } from "@/components/ui";
 
 export function LauncherView() {
   const router = useRouter();
-  const { settings, updateSettings, scan, measure, improve, decisions, progress, recommendedStage } =
-    useWorkspace();
-  const [path, setPath] = useState(settings.filePath);
-  const [records, setRecords] = useState<DecisionRecord[]>([]);
-  const [loadingRecords, setLoadingRecords] = useState(true);
-  const [recordsError, setRecordsError] = useState<string | null>(null);
+  const { settings, updateSettings, scan, measure, improve, progress, recommendedStage } = useWorkspace();
+  const [projectPath, setProjectPath] = useState(settings.projectPath);
+  const [entryFile, setEntryFile] = useState(settings.filePath);
 
-  useEffect(() => {
-    setPath(settings.filePath);
-  }, [settings.filePath]);
+  useEffect(() => setProjectPath(settings.projectPath), [settings.projectPath]);
+  useEffect(() => setEntryFile(settings.filePath), [settings.filePath]);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const response = await apiGet<{ decisions: DecisionRecord[] }>(
-          "/api/candidates/history?limit=5",
-        );
-        if (!cancelled) setRecords(response.decisions ?? []);
-      } catch (caught) {
-        if (!cancelled) {
-          setRecordsError(caught instanceof Error ? caught.message : String(caught));
-        }
-      } finally {
-        if (!cancelled) setLoadingRecords(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  function startScan() {
-    if (!path.trim()) return;
-    updateSettings({ filePath: path.trim() });
+  function begin() {
+    const root = projectPath.trim();
+    if (!root) return;
+    updateSettings({ projectPath: root, filePath: entryFile.trim(), language: "python" });
     router.push("/workspace/scan");
   }
 
-  const nextHref = STAGES.find((stage) => stage.id === recommendedStage)?.href ?? "/workspace/scan";
-  const nextTitle = STAGES.find((stage) => stage.id === recommendedStage)?.title ?? "Scan";
-  const hasHistory = Boolean(scan || measure || improve);
+  const next = STAGES.find((item) => item.id === recommendedStage) ?? STAGES[0];
+  const target = targetName(settings.projectPath) || "No project selected";
 
   return (
-    <>
-      <PageHeader
-        overline="Energy-aware code optimization"
-        title="Your workspace"
-        description="Four steps from hypothesis to evidence. Open any step — results carry forward."
-      />
+    <div className="mx-auto max-w-4xl">
+      <header className="mb-7">
+        <p className="overline mb-2">Python energy workflow</p>
+        <h1 className="text-3xl font-semibold tracking-tight text-ink">One project. One evidence trail.</h1>
+        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
+          Scan Python source, measure a real run, inspect verified optimization candidates, then record your decision.
+        </p>
+      </header>
 
-      {/* ---------------- NEXT ACTION ---------------- */}
-      <div className="mb-5 rounded-xl border border-accent/35 bg-accent-soft/25 p-5 shadow-[var(--elevation)]">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0">
-            <p className="overline mb-1">
-              {hasHistory ? "Continue where you left off" : "Get started"}
-            </p>
-            <p className="text-lg font-semibold text-ink">
-              {hasHistory ? `Next: ${nextTitle}` : "Scan a file for energy smells"}
-            </p>
-            <p className="mt-1 max-w-xl text-sm leading-relaxed text-muted">
-              {describeNext({
-                hasScan: scan !== null,
-                detectionCount: scan?.detections.length ?? 0,
-                hasMeasure: measure !== null,
-                candidateCount: improve?.candidates.length ?? 0,
-                decidedCount: Object.keys(decisions).length,
-              })}
-            </p>
-          </div>
-          <Link href={nextHref} className={buttonPrimary}>
-            {hasHistory ? `Go to ${nextTitle}` : "Open scan"} →
-          </Link>
+      <Card className="mb-7">
+        <div className="mb-5">
+          <h2 className="text-base font-semibold text-ink">Choose your project</h2>
+          <p className="mt-1 text-xs text-muted">Use a local path on the machine running the OASIS backend.</p>
         </div>
-      </div>
-
-      {/* ---------------- QUICK SCAN ---------------- */}
-      <Card className="mb-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <label className="min-w-0 flex-1">
-            <span className="mb-1.5 block text-xs font-medium text-muted">
-              File to analyze
-            </span>
-            <input
-              className={inputClass}
-              value={path}
-              onChange={(event) => setPath(event.target.value)}
-              placeholder="D:/projects/my_project/main.py"
-              onKeyDown={(event) => {
-                if (event.key === "Enter") startScan();
-              }}
-            />
+        <div className="grid gap-4 md:grid-cols-2">
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-muted">Project folder</span>
+            <input className={inputClass} value={projectPath} onChange={(event) => setProjectPath(event.target.value)}
+              placeholder="C:/projects/my-python-app" onKeyDown={(event) => { if (event.key === "Enter") begin(); }} />
           </label>
-          <div className="flex items-center gap-2">
-            <button type="button" className={buttonPrimary} onClick={startScan} disabled={!path.trim()}>
-              Scan this file
-            </button>
-            {scan ? (
-              <Link href="/workspace/measure" className={buttonGhost}>
-                Measure instead
-              </Link>
-            ) : null}
-          </div>
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-muted">Python entry file <span className="font-normal">(for optimization)</span></span>
+            <input className={inputClass} value={entryFile} onChange={(event) => setEntryFile(event.target.value)}
+              placeholder="C:/projects/my-python-app/main.py" />
+          </label>
         </div>
-        {settings.filePath ? (
-          <p className="mt-2 text-[11px] text-muted">
-            Target: <span className="font-mono text-ink">{targetName(settings.filePath)}</span>
-            {scan ? ` · ${scan.detections.length} findings` : ""}
-          </p>
-        ) : null}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+          <p className="text-xs text-muted">Static scan checks supported Python files across the project.</p>
+          <button type="button" className={buttonPrimary} disabled={!projectPath.trim()} onClick={begin}>
+            {scan ? "Scan project again" : "Scan Python project"} <span aria-hidden>→</span>
+          </button>
+        </div>
       </Card>
 
-      {/* ---------------- FOUR STAGES ---------------- */}
-      <section className="mb-6">
-        <div className="mb-3">
-          <h2 className="text-lg font-semibold text-ink">The loop</h2>
+      <div className="mb-3 flex items-center justify-between">
+        <div>
+          <p className="overline">Your workflow</p>
+          <p className="mt-1 text-xs text-muted">Current project: <span className="font-medium text-ink">{target}</span></p>
         </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {STAGES.map((stage) => {
-            const info = progress[stage.id];
-            const recommended = stage.id === recommendedStage;
-            return (
-              <Link
-                key={stage.id}
-                href={stage.href}
-                className={`group relative flex flex-col rounded-xl border p-4 transition hover:border-accent/50 hover:shadow-sm ${
-                  recommended
-                    ? "border-accent/45 bg-accent-soft/20"
-                    : "border-line bg-surface"
-                }`}
-              >
+        {scan ? <Link href={next.href} className="text-xs font-medium text-accent hover:underline">Continue to {next.title} →</Link> : null}
+      </div>
+      <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {STAGES.map((stage) => {
+          const state = progress[stage.id];
+          return (
+            <li key={stage.id}>
+              <Link href={stage.href} className="block h-full rounded-xl border border-line bg-surface p-4 transition hover:border-accent/50">
                 <div className="mb-3 flex items-center justify-between">
-                  <span
-                    className={`flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold ${
-                      info.state === "done"
-                        ? "bg-accent text-canvas"
-                        : "bg-surface-3 text-muted group-hover:text-ink"
-                    }`}
-                  >
-                    {info.state === "done" ? "✓" : stage.number}
+                  <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${state.state === "done" ? "bg-accent text-canvas" : "bg-surface-3 text-muted"}`}>
+                    {state.state === "done" ? "✓" : stage.number}
                   </span>
-                  {recommended ? (
-                    <span className="rounded-full bg-accent px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-canvas">
-                      Next
-                    </span>
-                  ) : (
-                    <span className="text-[10px] text-muted">{info.badge ?? ""}</span>
-                  )}
+                  <span className="text-[10px] text-muted">{state.state === "done" ? "Complete" : state.state === "active" ? "Ready" : "Next"}</span>
                 </div>
-
                 <h3 className="text-sm font-semibold text-ink">{stage.title}</h3>
-                <p className="mt-1 flex-1 text-xs leading-relaxed text-muted">{stage.question}</p>
-
-                <div className="mt-3 flex items-center justify-between border-t border-line/70 pt-2.5">
-                  <span className="truncate text-[11px] text-muted">{info.hint}</span>
-                  <span className="text-xs font-medium text-accent group-hover:underline">
-                    Open →
-                  </span>
-                </div>
+                <p className="mt-1 text-xs leading-relaxed text-muted">{stage.question}</p>
+                <p className="mt-3 truncate border-t border-line pt-2 text-[10px] text-muted">{state.hint}</p>
               </Link>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* ---------------- RECENT DECISIONS ---------------- */}
-      <Card className="!p-0">
-        <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-          <div>
-            <h2 className="text-base font-semibold text-ink">Recent decisions</h2>
-          </div>
-          <Link href="/history" className="text-xs font-medium text-accent hover:underline">
-            Full history →
-          </Link>
-        </div>
-
-        {loadingRecords ? (
-          <div className="px-5 py-6">
-            <Spinner label="Loading decisions…" />
-          </div>
-        ) : recordsError ? (
-          <div className="p-4">
-            <Alert tone="warn" title="History unavailable">
-              {recordsError}
-            </Alert>
-          </div>
-        ) : records.length === 0 ? (
-          <div className="p-4">
-            <EmptyState
-              icon="◷"
-              title="No decisions recorded yet"
-              message="Accept or reject a candidate in Decide to see it here."
-            />
-          </div>
-        ) : (
-          <ul className="divide-y divide-line/70">
-            {records.map((record, index) => (
-              <li
-                key={`${record.candidate_id}-${index}`}
-                className="flex flex-wrap items-center gap-3 px-5 py-3"
-              >
-                <span className="font-mono text-[11px] text-muted">
-                  {shortId(record.candidate_id, 12)}
-                </span>
-                <Badge
-                  tone={
-                    record.status === "IMPROVED"
-                      ? "accent"
-                      : record.status === "NEUTRAL"
-                        ? "warn"
-                        : "danger"
-                  }
-                >
-                  {record.status}
-                </Badge>
-                <span className="font-mono text-xs text-ink">
-                  {record.measured_improvement_percent != null
-                    ? formatSignedPercent(record.measured_improvement_percent)
-                    : "no measurement"}
-                </span>
-                <Badge
-                  tone={record.developer_action === "ACCEPTED" ? "accent" : "danger"}
-                  className="ml-auto"
-                >
-                  {record.developer_action}
-                </Badge>
-                <span className="text-[11px] text-muted">
-                  {record.recorded_at ? new Date(record.recorded_at).toLocaleString() : "—"}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-    </>
+            </li>
+          );
+        })}
+      </ol>
+      {measure || improve ? <p className="mt-5 text-xs text-muted">Results stay connected as you move between stages. Review measured energy before accepting a candidate.</p> : null}
+    </div>
   );
-}
-
-function describeNext({
-  hasScan,
-  detectionCount,
-  hasMeasure,
-  candidateCount,
-  decidedCount,
-}: {
-  hasScan: boolean;
-  detectionCount: number;
-  hasMeasure: boolean;
-  candidateCount: number;
-  decidedCount: number;
-}): string {
-  if (!hasScan) {
-    return "Pick a file and scan for code that likely wastes energy.";
-  }
-  if (!hasMeasure) {
-    return `${detectionCount} finding${detectionCount === 1 ? "" : "s"}. Measure to see which ones actually cost energy.`;
-  }
-  if (candidateCount === 0) {
-    return "Baseline recorded. Generate and measure candidate fixes.";
-  }
-  if (decidedCount >= candidateCount) {
-    return "All decisions recorded. Apply a change and scan again.";
-  }
-  return `${candidateCount} candidate${candidateCount === 1 ? "" : "s"}. Review the evidence and decide.`;
 }

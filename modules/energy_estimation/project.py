@@ -17,6 +17,8 @@ class Project:
                 "Project path must be a directory"
             )
 
+        self._file_count = None
+
     def get_files(self):
 
         return [
@@ -26,5 +28,9 @@ class Project:
         ]
 
     def get_file_count(self):
-
-        return len(self.get_files())
+        # Project metadata is attached to every live measurement snapshot.
+        # Cache it so a long-running measurement does not recursively walk
+        # the entire project again for each SSE event.
+        if self._file_count is None:
+            self._file_count = len(self.get_files())
+        return self._file_count

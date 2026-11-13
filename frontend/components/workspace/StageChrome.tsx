@@ -145,105 +145,44 @@ export function WorkspaceBar({ disabled = false }: { disabled?: boolean }) {
   const hasAnything = Boolean(scan || measure || improve);
 
   return (
-    <details className="group mb-5 rounded-xl border border-line bg-surface">
-      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-2.5">
-        <span className="overline mr-1">Workspace</span>
-        <Chip label="file" value={targetName(settings.filePath) || "not set"} tone={settings.filePath ? "ink" : "muted"} />
-        <Chip label="runtime" value={settings.command || "not set"} tone={settings.command ? "ink" : "muted"} />
-        <Chip label="lang" value={settings.language} tone="muted" />
-        <span className="ml-auto text-[11px] font-medium text-accent">
-          Edit <span aria-hidden className="inline-block transition-transform group-open:rotate-180">▾</span>
+    <details className="group rounded-xl border border-line bg-surface">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-2.5">
+        <span className="text-xs font-medium text-ink">Project settings</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted">
+          {targetName(settings.projectPath) || "No project selected"}
         </span>
+        <span className="text-[11px] font-medium text-accent">Edit</span>
       </summary>
 
       <div className="grid grid-cols-1 gap-4 border-t border-line px-4 py-4 lg:grid-cols-2">
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-muted">Project folder</span>
-          <input
-            className={inputClass}
-            value={settings.projectPath}
+          <input className={inputClass} value={settings.projectPath}
             onChange={(event) => updateSettings({ projectPath: event.target.value })}
-            placeholder="D:/projects/my_project"
-            disabled={disabled}
-          />
+            placeholder="C:/projects/my-python-app" disabled={disabled} />
         </label>
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-muted">File to optimize</span>
-          <input
-            className={inputClass}
-            value={settings.filePath}
+          <span className="mb-1.5 block text-xs font-medium text-muted">Python file to optimize</span>
+          <input className={inputClass} value={settings.filePath}
             onChange={(event) => updateSettings({ filePath: event.target.value })}
-            placeholder="D:/projects/my_project/main.py"
-            disabled={disabled}
-          />
+            placeholder="C:/projects/my-python-app/main.py" disabled={disabled} />
         </label>
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-muted">Execution command</span>
-          <input
-            className={inputClass}
-            value={settings.command}
+          <span className="mb-1.5 block text-xs font-medium text-muted">Run command</span>
+          <input className={inputClass} value={settings.command}
             onChange={(event) => updateSettings({ command: event.target.value })}
-            placeholder="python main.py"
-            disabled={disabled}
-          />
+            placeholder="python main.py" disabled={disabled} />
         </label>
         <div className="flex items-end justify-between gap-3">
-          <label className="block w-full">
-            <span className="mb-1.5 block text-xs font-medium text-muted">Language</span>
-            <select
-              className={inputClass}
-              value={settings.language}
-              onChange={(event) => updateSettings({ language: event.target.value })}
-              disabled={disabled}
-            >
-              {[
-                { value: "auto", label: "Auto-detect" },
-                { value: "python", label: "Python" },
-                { value: "java", label: "Java" },
-                { value: "javascript", label: "JavaScript" },
-                { value: "c", label: "C" },
-                { value: "cpp", label: "C++" },
-              ].map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <p className="text-xs text-muted">Static energy analysis is configured for Python.</p>
           {hasAnything ? (
-            <button
-              type="button"
-              onClick={resetWorkspace}
-              disabled={disabled}
-              className="mb-0.5 shrink-0 rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs text-muted transition hover:border-danger/40 hover:text-danger disabled:opacity-40"
-            >
+            <button type="button" onClick={resetWorkspace} disabled={disabled}
+              className="mb-0.5 shrink-0 rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs text-muted transition hover:border-danger/40 hover:text-danger disabled:opacity-40">
               Clear results
             </button>
           ) : null}
         </div>
       </div>
     </details>
-  );
-}
-
-function Chip({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: string;
-  tone: "ink" | "muted";
-}) {
-  return (
-    <span className="inline-flex max-w-[16rem] items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 py-0.5 text-[11px]">
-      <span className="text-muted">{label}</span>
-      <span
-        className={`truncate font-mono ${tone === "ink" ? "text-ink" : "text-muted/70"}`}
-        title={value}
-      >
-        {value}
-      </span>
-    </span>
   );
 }

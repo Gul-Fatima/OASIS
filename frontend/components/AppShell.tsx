@@ -13,7 +13,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
-import { API_BASE, apiGet } from "@/lib/api";
+import { apiGet } from "@/lib/api";
 import {
   STAGES,
   targetName,
@@ -262,7 +262,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         ? "Backend offline"
         : "Checking backend…";
 
-  const file = targetName(settings.filePath) || targetName(settings.projectPath);
+  const file = targetName(settings.projectPath) || targetName(settings.filePath);
 
   return (
     <div className="flex min-h-screen">
@@ -287,8 +287,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <div className="border-b border-line px-3 py-2.5">
           <p className="overline mb-1">Current target</p>
-          <p className="truncate text-xs font-medium text-ink" title={settings.filePath}>
-            {file || <span className="text-muted">No file selected</span>}
+          <p className="truncate text-xs font-medium text-ink" title={settings.projectPath || settings.filePath}>
+            {file || <span className="text-muted">No project selected</span>}
           </p>
         </div>
 
@@ -320,8 +320,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             />
           ))}
 
-          <p className="overline mb-2 mt-4 px-2">Tools</p>
-          {UTILITY_NAV.map((item) => {
+          <details className="mt-4 px-2" open={UTILITY_NAV.some((item) => isActive(pathname, item.href)) || undefined}>
+            <summary className="overline mb-2 cursor-pointer select-none">More tools</summary>
+            {UTILITY_NAV.map((item) => {
             const active = isActive(pathname, item.href);
             return (
               <Link
@@ -339,7 +340,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className="truncate">{item.label}</span>
               </Link>
             );
-          })}
+            })}
+          </details>
         </nav>
 
         <div className="border-t border-line px-4 py-3">
@@ -361,9 +363,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className={`h-2 w-2 rounded-full ${statusDot}`} />
             <span className="text-[11px] text-muted">{statusText}</span>
           </div>
-          <p className="mt-1 truncate text-[10px] text-muted/70" title={API_BASE}>
-            {API_BASE}
-          </p>
         </div>
       </aside>
 

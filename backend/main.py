@@ -113,7 +113,7 @@ class EnergyDetectRequest(BaseModel):
 
     file_path: str
 
-    language: str = "auto"
+    language: str = "python"
 
 
 class RuleTestRequest(BaseModel):
@@ -220,7 +220,11 @@ def health():
 
 def _enrich_with_project(result: dict, project: Project) -> dict:
     result["project_path"] = str(project.project_path)
-    result["file_count"] = project.get_file_count()
+    # Counting files is metadata work that can take seconds in repositories
+    # with large dependency trees. Keep it off the live snapshot path; the
+    # final result still includes the legacy field.
+    if result.get("final", True):
+        result["file_count"] = project.get_file_count()
     return result
 
 
@@ -563,6 +567,9 @@ def detect_energy_smells(request: EnergyDetectRequest):
             if language is None:
                 language = "python"
             print(f"  Auto-detected language: {language}")
+
+        if language != "python":
+            raise ValueError("Energy smell detection currently supports Python only.")
 
         # Parse code structure
         state = parse_code(source, path=str(file_path), language=language)

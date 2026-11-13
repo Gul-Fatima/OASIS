@@ -8,7 +8,7 @@
  * by function, sort, open one finding at a time, and copy the whole set out.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Badge, inputClass } from "@/components/ui";
 import { severityTone } from "@/lib/format";
@@ -20,8 +20,13 @@ type SortKey = "severity" | "line" | "category";
 const SEVERITY_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 };
 
 function locationLabel(detection: Detection): string {
+  const file = detection.location?.file;
   const fn = detection.location?.function;
   const line = detection.location?.line;
+  if (file) {
+    const place = fn && line ? `${fn}():${line}` : fn ? `${fn}()` : line ? `line ${line}` : "";
+    return place ? `${file} · ${place}` : file;
+  }
   if (fn && line) return `${fn}():${line}`;
   if (fn) return `${fn}()`;
   if (line) return `line ${line}`;
@@ -31,16 +36,28 @@ function locationLabel(detection: Detection): string {
 export function FindingsExplorer({
   detections,
   copySource,
+  initialSeverity = "all",
+  initialCategory = "all",
+  initialFile = "all",
 }: {
   detections: Detection[];
   copySource?: string;
+  initialSeverity?: SeverityFilter;
+  initialCategory?: string;
+  initialFile?: string;
 }) {
-  const [severity, setSeverity] = useState<SeverityFilter>("all");
-  const [category, setCategory] = useState("all");
+  const [severity, setSeverity] = useState<SeverityFilter>(initialSeverity);
+  const [category, setCategory] = useState(initialCategory);
+  const [file, setFile] = useState(initialFile);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("severity");
   const [openIndex, setOpenIndex] = useState<number | null>(0);
   const [copied, setCopied] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => setSeverity(initialSeverity), [initialSeverity]);
+  useEffect(() => setCategory(initialCategory), [initialCategory]);
+  useEffect(() => setFile(initialFile), [initialFile]);
 
   const counts = useMemo(() => {
     const base = { all: detections.length, high: 0, medium: 0, low: 0 };
@@ -59,6 +76,10 @@ export function FindingsExplorer({
     return [...map.entries()];
   }, [detections]);
 
+  const files = useMemo(() => [...new Set(
+    detections.map((detection) => detection.location?.file).filter((value): value is string => Boolean(value)),
+  )].sort(), [detections]);
+
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const filtered = detections.filter((detection) => {
@@ -66,6 +87,7 @@ export function FindingsExplorer({
         return false;
       }
       if (category !== "all" && detection.category_id !== category) return false;
+      if (file !== "all" && detection.location?.file !== file) return false;
       if (!needle) return true;
       const haystack = [
         detection.subcategory_name,
@@ -92,7 +114,12 @@ export function FindingsExplorer({
         (SEVERITY_RANK[(b.severity ?? "").toLowerCase()] ?? 9)
       );
     });
-  }, [detections, severity, category, query, sort]);
+  }, [detections, severity, category, file, query, sort]);
+
+  const hasFilter = severity !== "all" || category !== "all" || file !== "all" || Boolean(query.trim());
+  const displayed = showAll || hasFilter
+    ? visible
+    : visible.slice(0, 10);
 
   async function copyReport() {
     const lines = visible.map((detection, index) => {
@@ -149,7 +176,19 @@ export function FindingsExplorer({
           })}
         </div>
 
-        <select
+        <input
+          aria-label="Search findings"
+          className={`${inputClass} ml-auto w-44 py-1.5 text-xs`}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search findings"
+        />
+
+        <details className="basis-full sm:basis-auto">
+          <summary className="cursor-pointer list-none rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] font-medium text-muted hover:text-ink">
+            Filters &amp; export
+          </summary>
+          <div className="mt-2 flex flex-wrap items-center gap-2">        <select
           aria-label="Filter by category"
           className={`${inputClass} ml-auto w-auto max-w-[15rem] py-1.5 text-xs`}
           value={category}
@@ -163,13 +202,13 @@ export function FindingsExplorer({
           ))}
         </select>
 
-        <input
-          aria-label="Search findings"
-          className={`${inputClass} w-40 py-1.5 text-xs`}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search…"
-        />
+        {files.length > 1 ? (
+          <select aria-label="Filter by file" className={`${inputClass} w-auto max-w-[16rem] py-1.5 text-xs`}
+            value={file} onChange={(event) => setFile(event.target.value)}>
+            <option value="all">All files</option>
+            {files.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        ) : null}
 
         <select
           aria-label="Sort findings"
@@ -189,11 +228,13 @@ export function FindingsExplorer({
         >
           {copied ? "✓ Copied" : "Copy report"}
         </button>
+          </div>
+        </details>
       </div>
 
       {/* ---------------- ROWS ---------------- */}
       <ul className="divide-y divide-line/70">
-        {visible.map((detection, index) => {
+        {displayed.map((detection, index) => {
           const expanded = openIndex === index;
           const tone = severityTone(detection.severity);
           const bar =
@@ -269,6 +310,7 @@ export function FindingsExplorer({
             onClick={() => {
               setSeverity("all");
               setCategory("all");
+              setFile("all");
               setQuery("");
             }}
           >
@@ -277,7 +319,9 @@ export function FindingsExplorer({
         </div>
       ) : (
         <div className="border-t border-line bg-surface-2/30 px-4 py-2 text-[11px] text-muted">
-          Showing {visible.length} of {detections.length} findings
+          Showing {displayed.length} of {visible.length} matching findings. {visible.length > 10 && !hasFilter ? (
+            <button type="button" className="ml-1 font-semibold text-accent hover:underline" onClick={() => setShowAll((value) => !value)}>{showAll ? "Show fewer" : "Show all"}</button>
+          ) : null}
         </div>
       )}
     </div>

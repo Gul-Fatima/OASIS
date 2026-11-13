@@ -12,21 +12,18 @@
 import Link from "next/link";
 import { useState } from "react";
 
-import { GuidanceBar, StageHeader, StageSteps } from "@/components/workspace/StageChrome";
+import { StageHeader, WorkspaceBar } from "@/components/workspace/StageChrome";
 import { useWorkspace, type DecisionAction } from "@/components/workspace/WorkspaceContext";
 import {
   Alert,
   Badge,
   EmptyState,
-  Grid,
-  MetricCard,
   buttonGhost,
   buttonPrimary,
   type Tone,
 } from "@/components/ui";
 import { apiPost } from "@/lib/api";
 import {
-  formatInteger,
   formatJoules,
   formatPercent,
   formatSignedPercent,
@@ -112,8 +109,6 @@ export function DecideView() {
           </Link>
         }
       />
-      <StageSteps current="decide" />
-
       {candidates.length === 0 ? (
         <EmptyState
           icon="⚖"
@@ -122,47 +117,12 @@ export function DecideView() {
         />
       ) : (
         <>
-          {allRecorded ? (
-            <GuidanceBar
-              message={
-                <>
-                  All {candidates.length} recorded. Apply a change and scan again.
-                </>
-              }
-              action={
-                <Link href="/workspace/scan" className={buttonPrimary}>
-                  Start a new cycle →
-                </Link>
-              }
-            />
-          ) : (
-            <GuidanceBar
-              tone={recordedCount > 0 ? "info" : "accent"}
-              eyebrow={recordedCount > 0 ? "In progress" : "Finish the workflow"}
-              message={
-                recordedCount > 0
-                  ? `${recordedCount} of ${candidates.length} recorded.`
-                  : `Ordered by evidence. ${improvedCount} improved, ${measuredCount} measured.`
-              }
-            />
-          )}
-
-          <Grid columns={3} className="mb-5">
-            <MetricCard label="Measured" value={formatInteger(measuredCount)} hint="Have usable energy data" />
-            <MetricCard
-              label="Improved"
-              value={formatInteger(improvedCount)}
-              tone={improvedCount > 0 ? "accent" : "muted"}
-              emphasized
-              hint="Above the noise threshold"
-            />
-            <MetricCard
-              label="Decisions recorded"
-              value={`${recordedCount} / ${candidates.length}`}
-              tone={allRecorded ? "accent" : "warn"}
-              hint="Accept or reject each candidate"
-            />
-          </Grid>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
+            <p className="text-sm text-ink">
+              {recordedCount} of {candidates.length} decisions recorded. {improvedCount} measured improvement{improvedCount === 1 ? "" : "s"}
+            </p>
+            {allRecorded ? <Link href="/workspace/scan" className="text-xs font-semibold text-accent hover:underline">Start another scan</Link> : null}
+          </div>
 
           {measuredCount === 0 ? (
             <div className="mb-5">
@@ -193,6 +153,7 @@ export function DecideView() {
           ) : null}
         </>
       )}
+      <div className="mt-6"><WorkspaceBar /></div>
     </>
   );
 }
@@ -261,29 +222,6 @@ function CandidateDecision({
             {candidate.strategy ?? "No strategy description was returned."}
           </p>
 
-          <div className="mb-3 grid grid-cols-1 gap-x-6 gap-y-1.5 text-[11px] sm:grid-cols-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-muted">Predicted impact</span>
-              <span className="truncate text-violet" title={candidate.predicted_impact}>
-                {candidate.predicted_impact ?? "—"}
-              </span>
-            </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-muted">Measured runs</span>
-              <span className="font-mono text-ink">
-                {benchmark?.runs_per_version ?? "—"} / version
-              </span>
-            </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-muted">Original mean</span>
-              <span className="font-mono text-ink">{formatJoules(originalJoules)}</span>
-            </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-muted">Candidate mean</span>
-              <span className="font-mono text-ink">{formatJoules(candidateJoules)}</span>
-            </div>
-          </div>
-
           {originalJoules != null || candidateJoules != null ? (
             <div className="rounded-lg border border-line bg-surface-2/40 p-2.5">
               <Bar label="Original" joules={originalJoules} max={max} className="bg-muted" />
@@ -297,13 +235,16 @@ function CandidateDecision({
             </div>
           ) : null}
 
-          {decision?.rationale?.length ? (
-            <ul className="mt-2.5 space-y-0.5 text-[11px] leading-relaxed text-muted">
-              {decision.rationale.slice(0, 3).map((line) => (
-                <li key={line}>· {line}</li>
-              ))}
-            </ul>
-          ) : null}
+          <details className="mt-3 rounded-lg border border-line bg-surface-2/30 px-3 py-2">
+            <summary className="cursor-pointer text-xs font-medium text-muted">Why this result?</summary>
+            <div className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-muted">
+              {candidate.predicted_impact ? <p><span className="text-ink">Predicted:</span> {candidate.predicted_impact}</p> : null}
+              {benchmark?.runs_per_version ? <p>Measured over {benchmark.runs_per_version} run(s) per version.</p> : null}
+              {originalJoules != null || candidateJoules != null ? <p>Original mean: {formatJoules(originalJoules)}. Candidate mean: {formatJoules(candidateJoules)}.</p> : null}
+              {spread != null ? <p>Measurement spread: {formatPercent(spread, 1)}. Changes within this spread are treated as neutral.</p> : null}
+              {decision?.rationale?.map((line) => <p key={line}>{line}</p>)}
+            </div>
+          </details>
         </div>
 
         {/* ---------------- DECISION ---------------- */}

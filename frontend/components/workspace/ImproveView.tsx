@@ -12,8 +12,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { Disclosure, DisclosureStack } from "@/components/Disclosure";
-import { GuidanceBar, StageHeader, StageSteps, WorkspaceBar } from "@/components/workspace/StageChrome";
-import { useWorkspace, targetName } from "@/components/workspace/WorkspaceContext";
+import { StageHeader } from "@/components/workspace/StageChrome";
+import { useWorkspace } from "@/components/workspace/WorkspaceContext";
 import {
   Alert,
   Badge,
@@ -31,7 +31,6 @@ import {
 import { apiGet, streamPost, type StreamEvent } from "@/lib/api";
 import {
   formatElapsed,
-  formatInteger,
   formatJoules,
   formatPercent,
   formatSignedPercent,
@@ -89,6 +88,7 @@ export function ImproveView() {
   const [elapsed, setElapsed] = useState(0);
   const [log, setLog] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [offerPromptFallback, setOfferPromptFallback] = useState(false);
 
   const [detections, setDetections] = useState<Detection[]>(improve?.result?.detections ?? []);
   const [candidates, setCandidates] = useState<Candidate[]>(improve?.candidates ?? []);
@@ -152,6 +152,7 @@ export function ImproveView() {
 
     setRunning(true);
     setError(null);
+    setOfferPromptFallback(false);
     setPercent(0);
     setElapsed(0);
     setLog([]);
@@ -256,6 +257,7 @@ export function ImproveView() {
       } else {
         const message = caught instanceof Error ? caught.message : String(caught);
         setError(message);
+        setOfferPromptFallback(!message.includes("Cannot reach the OASIS backend"));
         setStatusText("Pipeline failed");
         appendLog(`ERROR: ${message}`);
       }
@@ -282,55 +284,11 @@ export function ImproveView() {
       <StageHeader
         stage="improve"
         title="Generate and prove candidate fixes"
-        description="Generate candidate fixes, check correctness, and measure energy."
+        description="Generate a change, check behavior, and measure whether it saves energy."
+        actions={candidates.length > 0 && !running ? (
+          <Link href="/workspace/decide" className={buttonPrimary}>Review results</Link>
+        ) : undefined}
       />
-      <StageSteps current="improve" />
-      <WorkspaceBar disabled={running} />
-
-      {running ? (
-        <GuidanceBar
-          tone="info"
-          eyebrow="Pipeline running"
-          message={`${PIPELINE_STEPS[Math.max(0, stageIndex)]?.label ?? "Working"} — ${
-            statusText || "streaming stages"
-          }. Candidates appear as they are generated.`}
-        />
-      ) : candidates.length > 0 ? (
-        <GuidanceBar
-          message={
-            <>
-              <strong>{candidates.length}</strong> candidate
-              {candidates.length === 1 ? "" : "s"} · {verified} verified · {measured} measured.
-              Review the evidence next.
-            </>
-          }
-          action={
-            <Link href="/workspace/decide" className={buttonPrimary}>
-              Review decisions →
-            </Link>
-          }
-        />
-      ) : (
-        <GuidanceBar
-          tone={scan ? "accent" : "muted"}
-          eyebrow={scan ? "Ready to improve" : "Optional step"}
-          message={
-            scan && scan.detections.length > 0 ? (
-              <>
-                <strong>{scan.detections.length}</strong> smell
-                {scan.detections.length === 1 ? "" : "s"} in{" "}
-                <span className="font-mono text-xs">
-                  {targetName(settings.filePath) || "this file"}
-                </span>
-                . Run the pipeline to propose fixes.
-              </>
-            ) : (
-              "Run the pipeline to detect and propose fixes."
-            )
-          }
-        />
-      )}
-
       {llm && !llm.configured ? (
         <div className="mb-5">
           <Alert tone="warn" title="Candidate generation needs an LLM key">
@@ -342,15 +300,21 @@ export function ImproveView() {
       <Card className="mb-5">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <label className="block lg:col-span-2">
-            <span className="mb-1.5 block text-xs font-medium text-muted">File to optimize</span>
+            <span className="mb-1.5 block text-xs font-medium text-muted">Python source file to optimize</span>
             <input
               className={inputClass}
               value={settings.filePath}
               onChange={(event) => updateSettings({ filePath: event.target.value })}
-              placeholder="D:/projects/my_project/main.py"
+              placeholder="C:/projects/my-python-app/main.py"
               disabled={running}
             />
           </label>
+
+          {scan?.scope === "project" && !settings.filePath.trim() ? (
+            <p className="text-xs leading-relaxed text-muted lg:col-span-2">
+              Project scan covers multiple files; this candidate pipeline works on one Python file per run. Add the source file you want to optimize here.
+            </p>
+          ) : null}
 
           <label className="block">
             <span className="mb-1.5 block text-xs font-medium text-muted">Execution command</span>
@@ -429,6 +393,18 @@ export function ImproveView() {
           <Alert tone="danger" title="Pipeline failed">
             {error}
           </Alert>
+          {offerPromptFallback ? (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3">
+              <div>
+                <p className="text-sm font-semibold text-ink">Would you like a prompt instead?</p>
+                <p className="mt-1 text-xs text-muted">Prompt Lab can prepare a copyable prompt for this Python file without running the automated pipeline.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="button" className={buttonGhost} onClick={() => setOfferPromptFallback(false)}>No, thanks</button>
+                <Link className={buttonPrimary} href={`/optimize?file_path=${encodeURIComponent(settings.filePath)}`}>Yes, open Prompt Lab</Link>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -511,17 +487,10 @@ export function ImproveView() {
       {/* ---------------- SUMMARY ---------------- */}
       {candidates.length > 0 ? (
         <>
-          <Grid columns={3} className="mb-5">
-            <MetricCard label="Candidates" value={formatInteger(candidates.length)} tone="info" hint="Generated by the LLM" />
-            <MetricCard label="Verified" value={formatInteger(verified)} tone="accent" hint="Behaviour preserved" />
-            <MetricCard
-              label="Improved"
-              value={formatInteger(candidates.filter((item) => item.final_status === "IMPROVED").length)}
-              tone="accent"
-              emphasized
-              hint={result?.summary?.best_improvement_percent != null ? `Best: ${formatPercent(result.summary.best_improvement_percent)}` : "Measured, not predicted"}
-            />
-          </Grid>
+          <p className="mb-4 text-xs text-muted">
+            {candidates.length} candidates. {verified} verified. {measured} measured.
+            {result?.summary?.best_improvement_percent != null ? ` Best measured change: ${formatPercent(result.summary.best_improvement_percent)}.` : ""}
+          </p>
 
           {result && !result.benchmark_ran ? (
             <p className="mb-4 text-xs text-muted">
