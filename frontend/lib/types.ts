@@ -508,3 +508,61 @@ export type LanguagesResponse = {
   extensions?: string[];
   [key: string]: unknown;
 };
+
+/* ============================================================
+   CI REGRESSION (baseline vs. current run)
+   ============================================================ */
+
+export type BaselineSnapshotRecord = {
+  file_path: string;
+  snapshot_at?: string | null;
+  baseline_summary?: {
+    detection_count?: number;
+    by_subcategory?: Record<string, number>;
+  } & Record<string, unknown>;
+  baseline_detections?: Detection[];
+  baseline_command?: string;
+  note?: string | null;
+};
+
+export type CiStrategy = {
+  rule_id?: string | null;
+  category_id?: string | null;
+  subcategory_id?: string | null;
+  subcategory_name?: string | null;
+  strategy?: string | null;
+  severity?: string | null;
+  function?: string | null;
+  description?: string | null;
+  line?: number | null;
+};
+
+/** `POST /api/ci/compare` and `/api/ci/regressions/check` share this shape. */
+export type CiCompareResult = {
+  file_path: string;
+  verdict: string;
+  comparison_status: string;
+  measured_improvement_percent?: number | null;
+  pr_message: string;
+  notes: string[];
+  relevant_strategies: CiStrategy[];
+  baseline: BaselineSnapshotRecord;
+  current_summary: {
+    detection_count?: number;
+    by_subcategory?: Record<string, number>;
+  } & Record<string, unknown>;
+  current_detections?: Detection[];
+};
+
+export type BaselineListResponse = {
+  snapshots: BaselineSnapshotRecord[];
+  count: number;
+};
+
+export type BaselineCaptureResponse = {
+  file_path: string;
+  language: string;
+  snapshot_at: string;
+  baseline_detection_count: number;
+  note?: string | null;
+};

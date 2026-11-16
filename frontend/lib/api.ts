@@ -90,6 +90,10 @@ export function apiPost<T>(
   });
 }
 
+export function apiDelete<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return request<T>(path, { method: "DELETE", signal });
+}
+
 export type StreamEvent = {
   type?: string;
   stage?: string;

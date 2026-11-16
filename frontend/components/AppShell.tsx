@@ -25,6 +25,12 @@ type NavItem = { href: string; label: string; icon: string; hint: string };
 
 const UTILITY_NAV: NavItem[] = [
   {
+    href: "/ci",
+    label: "CI regression",
+    hint: "Catch energy regressions in PRs",
+    icon: "M7 4v12m0 0 3-3m-3 3-3-3M17 20V8m0 0 3 3m-3-3-3 3",
+  },
+  {
     href: "/analyze",
     label: "Project structure",
     hint: "Parse a whole folder",

@@ -31,6 +31,7 @@ from modules.energy_detection.selftest import run_selftest
 from modules.energy_detection.opportunities import analyze as analyze_opportunities
 
 from backend.routes_candidates import router as candidates_router
+from backend.routes_ci_regression import router as ci_regression_router
 
 
 # ============================================================
@@ -58,6 +59,9 @@ app.add_middleware(
 
 # Candidate pipeline routes (generate → rank → verify → benchmark → decide).
 app.include_router(candidates_router)
+
+# CI regression / baseline tracking routes (MVP).
+app.include_router(ci_regression_router)
 
 
 # ============================================================

@@ -16,6 +16,9 @@ node_modules/
 results/emissions.csv
 results/benchmark/
 
+# CI baseline store (local snapshots, regenerate from the CI page)
+results/baseline_snapshots.json
+
 # Editor / OS
 .DS_Store
 
