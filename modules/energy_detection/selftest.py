@@ -8,10 +8,7 @@ below is a minimal Python snippet with an explicit expectation:
   there, but a guard or an extra statement makes the rewrite unsafe).
 
 Negative cases matter more than positive ones: they are what stops a matcher
-from firing on code it would break. Run them from the Rule Base page
-(``GET /api/rules/selftest``) or from pytest::
-
-    python -m pytest modules/energy_detection/test_rulebase.py -q
+from firing on code it would break. Run them from the Rule Base page (``GET /api/rules/selftest``).
 """
 
 from __future__ import annotations

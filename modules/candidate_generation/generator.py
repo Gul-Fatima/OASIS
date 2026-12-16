@@ -24,7 +24,7 @@ from typing import Any
 
 from modules.candidate_generation.llm_client import (
     LLMError,
-    GeminiClient,
+    LLMClient,
     LLMNotConfigured,
 )
 from modules.candidate_generation.prompts import (
@@ -131,8 +131,8 @@ def format_detections(detections: list[dict[str, Any]]) -> str:
 class CandidateGenerator:
     """Generates optimization candidates with the configured LLM."""
 
-    def __init__(self, client: GeminiClient | None = None) -> None:
-        self.client = client or GeminiClient()
+    def __init__(self, client: LLMClient | None = None) -> None:
+        self.client = client or LLMClient()
 
     @property
     def is_available(self) -> bool:

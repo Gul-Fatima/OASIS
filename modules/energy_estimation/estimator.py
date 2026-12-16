@@ -1,6 +1,9 @@
+import json
 import os
+import tempfile
 import threading
 import time
+import uuid
 
 import pandas as pd
 from codecarbon import EmissionsTracker
@@ -9,7 +12,12 @@ from codecarbon import EmissionsTracker
 class EnergyEstimator:
 
     def __init__(self, output_dir="results"):
-        self.output_dir = os.path.abspath(output_dir)
+        self.run_id = uuid.uuid4().hex
+        self.output_dir = os.path.join(
+            os.path.abspath(output_dir),
+            "runs",
+            self.run_id,
+        )
         os.makedirs(self.output_dir, exist_ok=True)
         self.emissions_file = os.path.join(
             self.output_dir,
@@ -22,6 +30,27 @@ class EnergyEstimator:
         # user presses the Stop button in the dashboard.
         # ----------------------------------------------------
         self._stop_event = threading.Event()
+
+    def save_result(self, result):
+        """Atomically persist this run's final metrics beside its CSV."""
+        destination = os.path.join(self.output_dir, "measurement.json")
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.output_dir,
+                prefix=".measurement-",
+                suffix=".tmp",
+                delete=False,
+            ) as output:
+                temporary_path = output.name
+                json.dump(result, output, ensure_ascii=True, indent=2, default=str)
+                output.write("\n")
+            os.replace(temporary_path, destination)
+        finally:
+            if temporary_path and os.path.exists(temporary_path):
+                os.unlink(temporary_path)
 
     # ========================================================
     # STOP CONTROL
@@ -93,6 +122,7 @@ class EnergyEstimator:
         )
 
         self._print_summary(cleaned_result, execution_time)
+        self.save_result(cleaned_result)
         return cleaned_result
 
     # ========================================================
@@ -114,8 +144,6 @@ class EnergyEstimator:
         Yields one metrics dict per flush. The last snapshot has
         ``final: true``.
         """
-
-        self.reset_stop()
 
         print()
         print("=" * 60)
@@ -191,6 +219,11 @@ class EnergyEstimator:
 
                 time.sleep(sleep_for)
 
+                if self._stop_event.is_set():
+                    print("Stop requested; stopping process.")
+                    stop_reason = "stopped_by_user"
+                    break
+
                 status = executor.poll()
 
                 if not status.get("running"):
@@ -205,13 +238,6 @@ class EnergyEstimator:
                         "Monitor duration reached; stopping process."
                     )
                     stop_reason = "duration"
-                    break
-
-                if self._stop_event.is_set():
-                    print(
-                        "Stop requested; stopping process."
-                    )
-                    stop_reason = "stopped_by_user"
                     break
 
                 tracker.flush()
@@ -292,6 +318,7 @@ class EnergyEstimator:
             stopped_by_user=stopped_by_user,
         )
 
+        self.save_result(final)
         self._print_summary(
             final,
             end_time - start_time,
@@ -345,6 +372,7 @@ class EnergyEstimator:
         stop_reason=None,
         stopped_by_user=False,
     ):
+        cleaned_result["run_id"] = self.run_id
         cleaned_result["execution_time_seconds"] = execution_time
         cleaned_result["return_code"] = execution_result.get(
             "return_code"

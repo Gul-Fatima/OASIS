@@ -112,7 +112,7 @@ OASIS supports these high-level functions:
 | Developer / researcher using the UI | Interacts through Next.js dashboards; starts analyses, reviews issues and candidates, runs measurements, and records decisions. |
 | Developer / researcher using the API | Calls REST/SSE endpoints directly, including from scripts or CLIs. |
 | Administrator / operator | Starts and stops backend and frontend services, configures environment variables, manages API keys and language support. |
-| LLM-dependent workflow | Candidate generation requires a configured Gemini API key. Without it, the system still supports detection, analysis and measurement, but not generation. |
+| LLM-dependent workflow | Candidate generation requires `AI_PROVIDER=openai` and a configured OpenAI API key. Without it, the system still supports detection, analysis and measurement, but not generation. |
 
 ### 2.4 Operating Environment
 
@@ -254,8 +254,8 @@ This section states requirements as traceable items. Each item has a stable ID. 
 
 | ID | Requirement | Notes |
 |---|---|-----------|
-| F-3.11.1 | The system shall read backend configuration from `OASIS/.env`. | Implemented (as inspected) in `modules/config.py`. |
-| F-3.11.2 | The system shall support Gemini model, base URL, timeout and output token settings. | Implemented (as inspected) in config and README. |
+| F-3.11.1 | The system shall read backend configuration from `backend/.env` and `OASIS/.env`. | Implemented (as inspected) in `modules/config.py`. |
+| F-3.11.2 | The system shall support the OpenAI provider, model, base URL, timeout and output token settings. | Implemented (as inspected) in config and README. |
 | F-3.11.3 | The system shall support an optional CodeCarbon Electricity Maps key for region-aware carbon intensity. | Implemented (as inspected) in config and README. |
 | F-3.11.4 | The frontend shall support configuring the backend base URL through `NEXT_PUBLIC_API_BASE_URL`. | Implemented (as inspected) in README and frontend environment handling. |
 
@@ -319,7 +319,7 @@ Request bodies are JSON. SSE endpoints use POST and a custom streaming reader on
 
 #### 4.3.3 External Services
 
-- Candidate generation: configured Gemini API.
+- Candidate generation: configured OpenAI API.
 - Energy/carbon intensity resolution: optional Electricity Maps key for CodeCarbon.
 - No other external hosted service is currently a hard dependency for the core workflow.
 
@@ -407,7 +407,7 @@ Request bodies are JSON. SSE endpoints use POST and a custom streaming reader on
 
 - A-8.1.1: The operator provides a valid project path or file for analysis and measurement.
 - A-8.1.2: The operator understands that detection is a hypothesis and measurement is the source of truth for energy claims.
-- A-8.1.3: For generation, a valid Gemini API key is available when needed.
+- A-8.1.3: For generation, a valid OpenAI API key is available when needed.
 
 ### 8.2 Dependencies
 

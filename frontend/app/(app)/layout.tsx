@@ -1,3 +1,4 @@
+import { RequireAuth } from "../../components/auth/RequireAuth";
 import { AppShell } from "../../components/AppShell";
 import { WorkspaceProvider } from "../../components/workspace/WorkspaceContext";
 
@@ -8,7 +9,9 @@ export default function AppLayout({
 }>) {
   return (
     <WorkspaceProvider>
-      <AppShell>{children}</AppShell>
+      <RequireAuth>
+        <AppShell>{children}</AppShell>
+      </RequireAuth>
     </WorkspaceProvider>
   );
 }

@@ -1,20 +1,29 @@
-"""Google Gemini client — the only place in OASIS that calls an LLM.
+"""LLM client — the only place in OASIS that calls an LLM.
 
 Deliberately small and dependency-light (httpx only, which the backend
 already ships). One HTTP call per generation, JSON-mode responses, and
 explicit error types so the API layer can return a useful status code
 instead of a stack trace.
 
-Configuration (environment variables, or ``OASIS/.env``):
+Configuration (environment variables, ``backend/.env``, or ``OASIS/.env``):
 
-    GEMINI_API_KEY  (or GOOGLE_API_KEY)     required
-    GEMINI_MODEL                            default "gemini-3.8-flash"
-    GEMINI_API_BASE                         default Google Generative Language API
+    AI_PROVIDER                             "huggingface" or "openai"
+    GEMINI_API_KEY                          required for Gemini
+    GEMINI_MODEL                            default Gemini model
     GEMINI_TIMEOUT_SECONDS                  default 120
-    GEMINI_MAX_OUTPUT_TOKENS                default 8192
+    GEMINI_MAX_OUTPUT_TOKENS                default 10000
 
-Security: the key is read from the environment and is never logged,
-serialised into a response, or included in raised error messages.
+    HF_TOKEN                                required for Hugging Face
+    HF_MODEL                                default Hugging Face model
+    HF_BASE_URL                             default Hugging Face router
+    HF_TIMEOUT_SECONDS                      default 120
+    HF_MAX_OUTPUT_TOKENS                    default 8192
+
+    OpenAI compatibility variables:
+    OPENAI_API_KEY                          required
+    OPENAI_MODEL                            default OpenAI model
+
+The key is never logged, serialized into a response, or included in errors.
 """
 
 from __future__ import annotations
@@ -25,10 +34,14 @@ from typing import Any
 
 import httpx
 
-from modules.config import get_env, get_env_float, get_env_first, get_env_int
+from modules.config import get_env, get_env_float, get_env_int
 
-DEFAULT_MODEL = "gemini-3.8-flash"
-DEFAULT_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+DEFAULT_HF_MODEL = "Qwen/Qwen2.5-Coder-32B-Instruct:cheapest"
+DEFAULT_HF_API_BASE = "https://router.huggingface.co/v1"
+DEFAULT_OPENAI_MODEL = "gpt-6.3-astra"
+DEFAULT_OPENAI_API_BASE = "https://api.openai.com/v1"
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
 _FENCE_RE = re.compile(r"```(?:json|python|[\w+-]*)?\s*(.*?)```", re.DOTALL)
 
@@ -88,8 +101,8 @@ def _first_json_object(text: str) -> str:
     return text[start:]
 
 
-class GeminiClient:
-    """Minimal synchronous client for the Gemini ``generateContent`` API."""
+class LLMClient:
+    """Minimal synchronous client for OpenAI-compatible Chat Completions APIs."""
 
     def __init__(
         self,
@@ -97,39 +110,86 @@ class GeminiClient:
         model: str | None = None,
         api_base: str | None = None,
         timeout: float | None = None,
+        provider: str | None = None,
     ) -> None:
-        self.api_key = api_key or get_env_first(["GEMINI_API_KEY", "GOOGLE_API_KEY"])
-        self.model = model or get_env("GEMINI_MODEL", DEFAULT_MODEL)
-        self.api_base = (api_base or get_env("GEMINI_API_BASE", DEFAULT_API_BASE)).rstrip("/")
-        self.timeout = timeout or get_env_float("GEMINI_TIMEOUT_SECONDS", 120.0)
-        self.max_output_tokens = get_env_int("GEMINI_MAX_OUTPUT_TOKENS", 8192)
+        self.provider = (
+            provider or get_env("AI_PROVIDER", "huggingface") or "huggingface"
+        ).strip().lower()
+        if self.provider not in {"gemini", "huggingface", "openai"}:
+            self.provider = "huggingface"
 
-    # ------------------------------------------------------------
-    # STATUS
-    # ------------------------------------------------------------
+        if self.provider == "gemini":
+            self.api_key = (
+                api_key.strip()
+                if api_key is not None
+                else get_env("GEMINI_API_KEY")
+            )
+            self.model = model or get_env("GEMINI_MODEL", DEFAULT_GEMINI_MODEL) or DEFAULT_GEMINI_MODEL
+            self.api_base = (
+                api_base or get_env("GEMINI_API_BASE", DEFAULT_GEMINI_API_BASE) or DEFAULT_GEMINI_API_BASE
+            ).rstrip("/")
+            self.timeout = timeout or get_env_float("GEMINI_TIMEOUT_SECONDS", 120.0)
+            self.max_output_tokens = get_env_int("GEMINI_MAX_OUTPUT_TOKENS", 10000)
+        elif self.provider == "huggingface":
+            self.api_key = (
+                api_key.strip()
+                if api_key is not None
+                else get_env("HF_TOKEN")
+            )
+            self.model = model or get_env("HF_MODEL", DEFAULT_HF_MODEL) or DEFAULT_HF_MODEL
+            self.api_base = (
+                api_base or get_env("HF_BASE_URL", DEFAULT_HF_API_BASE) or DEFAULT_HF_API_BASE
+            ).rstrip("/")
+            self.timeout = timeout or get_env_float("HF_TIMEOUT_SECONDS", 120.0)
+            self.max_output_tokens = get_env_int("HF_MAX_OUTPUT_TOKENS", 8192)
+        else:
+            self.api_key = (
+                api_key.strip()
+                if api_key is not None
+                else get_env("OPENAI_API_KEY")
+            )
+            self.model = model or get_env("OPENAI_MODEL", DEFAULT_OPENAI_MODEL) or DEFAULT_OPENAI_MODEL
+            self.api_base = (
+                api_base or get_env("OPENAI_API_BASE", DEFAULT_OPENAI_API_BASE) or DEFAULT_OPENAI_API_BASE
+            ).rstrip("/")
+            self.timeout = timeout or get_env_float("OPENAI_TIMEOUT_SECONDS", 120.0)
+            self.max_output_tokens = get_env_int("OPENAI_MAX_OUTPUT_TOKENS", 8192)
+
+    @property
+    def provider_name(self) -> str:
+        names = {"gemini": "Gemini", "huggingface": "Hugging Face", "openai": "OpenAI"}
+        return names[self.provider]
 
     @property
     def is_configured(self) -> bool:
-        return bool(self.api_key)
+        if not self.api_key:
+            return False
+        placeholders = {
+            "gemini": "your_gemini_api_key_here",
+            "huggingface": "hf_your_actual_token",
+            "openai": "your_openai_api_key_here",
+        }
+        return self.api_key != placeholders.get(self.provider)
 
     def status(self) -> dict[str, Any]:
         """Connection info safe to return to a client (never the key)."""
+        if self.provider == "gemini" and not self.is_configured:
+            hint = "Set GEMINI_API_KEY in backend/.env to enable Gemini candidate generation."
+        elif self.provider == "huggingface" and not self.is_configured:
+            hint = "Set HF_TOKEN in backend/.env to enable Hugging Face candidate generation."
+        elif self.provider == "openai" and not self.is_configured:
+            hint = "Set OPENAI_API_KEY in backend/.env to enable OpenAI candidate generation."
+        else:
+            hint = None
+
         return {
-            "provider": "google-gemini",
+            "provider": self.provider,
             "configured": self.is_configured,
             "model": self.model,
             "api_base": self.api_base,
             "timeout_seconds": self.timeout,
-            "hint": (
-                None
-                if self.is_configured
-                else "Set GEMINI_API_KEY in OASIS/.env to enable candidate generation."
-            ),
+            "hint": hint,
         }
-
-    # ------------------------------------------------------------
-    # GENERATION
-    # ------------------------------------------------------------
 
     def _build_payload(
         self,
@@ -139,60 +199,83 @@ class GeminiClient:
         max_output_tokens: int,
         json_mode: bool,
     ) -> dict[str, Any]:
-        generation_config: dict[str, Any] = {
-            "temperature": temperature,
-            "maxOutputTokens": max_output_tokens,
-        }
-        if json_mode:
-            generation_config["responseMimeType"] = "application/json"
+        if self.provider == "gemini":
+            contents: list[dict[str, Any]] = []
+            if system_instruction:
+                contents.append({
+                    "role": "user",
+                    "parts": [{"text": f"System instruction:\n{system_instruction}"}],
+                })
+            contents.append({"role": "user", "parts": [{"text": prompt}]})
+            payload: dict[str, Any] = {
+                "contents": contents,
+                "generationConfig": {
+                    "temperature": temperature,
+                    "maxOutputTokens": max_output_tokens,
+                },
+            }
+            if json_mode:
+                payload["generationConfig"]["responseMimeType"] = "application/json"
+            return payload
+
+        messages = []
+        if system_instruction:
+            messages.append({"role": "system", "content": system_instruction})
+        messages.append({"role": "user", "content": prompt})
 
         payload: dict[str, Any] = {
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": generation_config,
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
         }
-
-        if system_instruction:
-            payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
-
+        if self.provider == "huggingface":
+            payload["max_tokens"] = max_output_tokens
+        else:
+            payload["max_completion_tokens"] = max_output_tokens
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
         return payload
 
     def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not self.is_configured:
-            raise LLMNotConfigured(
-                "No Gemini API key configured. Set GEMINI_API_KEY in OASIS/.env."
-            )
-
-        url = f"{self.api_base}/models/{self.model}:generateContent"
-        headers = {
-            "Content-Type": "application/json",
-            "x-goog-api-key": self.api_key or "",
-        }
+            raise LLMNotConfigured(self.status()["hint"] or f"{self.provider_name} is not configured.")
 
         try:
-            response = httpx.post(
-                url,
-                headers=headers,
-                json=payload,
-                timeout=self.timeout,
-            )
+            if self.provider == "gemini":
+                response = httpx.post(
+                    f"{self.api_base}/models/{self.model}:generateContent",
+                    params={"key": self.api_key},
+                    headers={"Content-Type": "application/json"},
+                    json=payload,
+                    timeout=self.timeout,
+                )
+            else:
+                response = httpx.post(
+                    f"{self.api_base}/chat/completions",
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {self.api_key}",
+                    },
+                    json=payload,
+                    timeout=self.timeout,
+                )
         except httpx.TimeoutException as exc:
             raise LLMRequestError(
-                f"Gemini request timed out after {self.timeout:.0f}s."
+                f"{self.provider_name} request timed out after {self.timeout:.0f}s."
             ) from exc
         except httpx.HTTPError as exc:
-            raise LLMRequestError(f"Could not reach Gemini: {exc}") from exc
+            raise LLMRequestError(f"Could not reach {self.provider_name}: {exc}") from exc
 
         if response.status_code >= 400:
-            # The provider message is useful; the request headers (and key) are not.
-            detail = _provider_error_message(response)
-            raise LLMRequestError(
-                f"Gemini returned HTTP {response.status_code}: {detail}"
+            detail = _provider_error_message(response).replace(
+                self.api_key or "", "[redacted]"
             )
+            raise LLMRequestError(f"{self.provider_name} returned HTTP {response.status_code}: {detail}")
 
         try:
             return response.json()
         except json.JSONDecodeError as exc:
-            raise LLMRequestError("Gemini returned a non-JSON response.") from exc
+            raise LLMRequestError(f"{self.provider_name} returned a non-JSON response.") from exc
 
     def generate_text(
         self,
@@ -218,11 +301,7 @@ class GeminiClient:
         temperature: float = 0.2,
         max_output_tokens: int | None = None,
     ) -> dict[str, Any]:
-        """Generate a JSON object.
-
-        Uses the provider's JSON mode, then falls back to extracting the
-        first balanced object when a model still wraps the payload in prose.
-        """
+        """Generate a JSON object, tolerating prose or fences around it."""
         payload = self._build_payload(
             prompt,
             system_instruction,
@@ -241,74 +320,140 @@ class GeminiClient:
                 return parsed
 
         raise LLMRequestError(
-            "Gemini did not return a JSON object. First 200 characters: "
+            f"{self.provider_name} did not return a JSON object. First 200 characters: "
             f"{text[:200]!r}"
         )
 
     def list_models(self) -> list[str]:
-        """List models the configured key can use (diagnostics only)."""
+        """List models available to the configured key (diagnostics only)."""
         if not self.is_configured:
-            raise LLMNotConfigured("No Gemini API key configured.")
+            raise LLMNotConfigured(self.status()["hint"] or f"{self.provider_name} is not configured.")
 
-        url = f"{self.api_base}/models"
         try:
-            response = httpx.get(
-                url,
-                headers={"x-goog-api-key": self.api_key or ""},
-                timeout=min(self.timeout, 30.0),
-            )
+            if self.provider == "gemini":
+                response = httpx.get(
+                    f"{self.api_base}/models",
+                    params={"key": self.api_key},
+                    timeout=min(self.timeout, 30.0),
+                )
+            else:
+                response = httpx.get(
+                    f"{self.api_base}/models",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    timeout=min(self.timeout, 30.0),
+                )
         except httpx.HTTPError as exc:
-            raise LLMRequestError(f"Could not reach Gemini: {exc}") from exc
+            raise LLMRequestError(f"Could not reach {self.provider_name}: {exc}") from exc
 
         if response.status_code >= 400:
-            raise LLMRequestError(
-                f"Gemini returned HTTP {response.status_code}: "
-                f"{_provider_error_message(response)}"
+            detail = _provider_error_message(response).replace(
+                self.api_key or "", "[redacted]"
             )
+            raise LLMRequestError(f"{self.provider_name} returned HTTP {response.status_code}: {detail}")
 
         payload = response.json()
-        names: list[str] = []
-        for model in payload.get("models", []):
-            name = str(model.get("name", ""))
-            names.append(name.split("/", 1)[-1] if name else "")
-        return [name for name in names if name]
+        if self.provider == "gemini":
+            names = []
+            for model in payload.get("models", []):
+                if not isinstance(model, dict):
+                    continue
+                name = str(model.get("name", "")).removeprefix("models/")
+                if name:
+                    names.append(name)
+            return names
+        return [
+            str(model.get("id"))
+            for model in payload.get("data", [])
+            if isinstance(model, dict) and model.get("id")
+        ]
 
-    # ------------------------------------------------------------
-    # INTERNALS
-    # ------------------------------------------------------------
+    def _extract_text(self, payload: dict[str, Any]) -> str:
+        """Pull generated text out of a Chat Completions response."""
+        if self.provider == "gemini":
+            candidates = payload.get("candidates") or []
+            if not candidates:
+                prompt_feedback = payload.get("promptFeedback") or {}
+                block_reason = prompt_feedback.get("blockReason")
+                if block_reason:
+                    raise LLMRequestError(f"Gemini blocked the prompt ({block_reason}).")
+                raise LLMRequestError("Gemini returned no completion candidates.")
 
-    @staticmethod
-    def _extract_text(payload: dict[str, Any]) -> str:
-        """Pull the generated text out of a generateContent response."""
-        prompt_feedback = payload.get("promptFeedback") or {}
-        block_reason = prompt_feedback.get("blockReason")
-        if block_reason:
-            raise LLMRequestError(f"Gemini blocked the prompt ({block_reason}).")
+            finish_reason = (candidates[0].get("finishReason") or "unknown").lower()
+            if finish_reason in {"safety", "recitation", "blocked"}:
+                raise LLMRequestError(f"Gemini refused to answer ({finish_reason}).")
 
-        candidates = payload.get("candidates") or []
-        if not candidates:
-            raise LLMRequestError("Gemini returned no candidates.")
+            content = candidates[0].get("content") or {}
+            parts = content.get("parts") or []
+            text = "".join(
+                str(part.get("text", ""))
+                for part in parts
+                if isinstance(part, dict)
+            ).strip()
+            if not text:
+                raise LLMRequestError(
+                    f"Gemini returned an empty response (finishReason={finish_reason})."
+                )
+            if finish_reason in {"max_tokens", "length"}:
+                limit_hint = "Increase GEMINI_MAX_OUTPUT_TOKENS."
+                raise LLMRequestError(
+                    f"Gemini stopped at the output token limit; the code was truncated. {limit_hint}"
+                )
+            return text
 
-        first = candidates[0]
-        finish_reason = first.get("finishReason")
-        if finish_reason in {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST"}:
-            raise LLMRequestError(f"Gemini refused to answer ({finish_reason}).")
+        choices = payload.get("choices") or []
+        if not choices:
+            raise LLMRequestError(f"{self.provider_name} returned no completion choices.")
 
-        parts = (first.get("content") or {}).get("parts") or []
-        text = "".join(str(part.get("text", "")) for part in parts).strip()
+        first = choices[0]
+        finish_reason = first.get("finish_reason")
+        if finish_reason == "content_filter":
+            raise LLMRequestError(f"{self.provider_name} refused to answer (content_filter).")
+
+        content = (first.get("message") or {}).get("content")
+        if isinstance(content, list):
+            text = "".join(
+                str(part.get("text", ""))
+                for part in content
+                if isinstance(part, dict)
+            ).strip()
+        else:
+            text = str(content or "").strip()
 
         if not text:
             raise LLMRequestError(
-                f"Gemini returned an empty response (finishReason={finish_reason})."
+                f"{self.provider_name} returned an empty response (finish_reason={finish_reason})."
             )
-
-        if finish_reason == "MAX_TOKENS":
+        if finish_reason == "length":
+            limit_hint = (
+                "Increase HF_MAX_OUTPUT_TOKENS."
+                if self.provider == "huggingface"
+                else "Increase OPENAI_MAX_OUTPUT_TOKENS."
+            )
             raise LLMRequestError(
-                "Gemini stopped at the output token limit; the code was truncated. "
-                "Increase GEMINI_MAX_OUTPUT_TOKENS."
+                f"{self.provider_name} stopped at the output token limit; the code was truncated. "
+                f"{limit_hint}"
             )
-
         return text
+
+
+class OpenAIClient(LLMClient):
+    """Backward-compatible OpenAI-specific client name."""
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str | None = None,
+        api_base: str | None = None,
+        timeout: float | None = None,
+        provider: str | None = None,
+    ) -> None:
+        super().__init__(
+            api_key=api_key,
+            model=model,
+            api_base=api_base,
+            timeout=timeout,
+            provider="openai",
+        )
 
 
 def _provider_error_message(response: httpx.Response) -> str:

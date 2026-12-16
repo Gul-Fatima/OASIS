@@ -15,7 +15,7 @@ from .generator import (
     code_fingerprint,
     format_detections,
 )
-from .llm_client import GeminiClient, LLMError, LLMNotConfigured
+from .llm_client import LLMClient, LLMError, LLMNotConfigured, OpenAIClient
 from .prompts import (
     PROMPT_EXPLANATION,
     PROMPT_MULTI_CANDIDATE,
@@ -26,9 +26,10 @@ from .prompts import (
 __all__ = [
     "Candidate",
     "CandidateGenerator",
-    "GeminiClient",
     "LLMError",
     "LLMNotConfigured",
+    "LLMClient",
+    "OpenAIClient",
     "PROMPT_EXPLANATION",
     "PROMPT_MULTI_CANDIDATE",
     "PROMPT_OPTIMIZATION",

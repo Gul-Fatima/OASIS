@@ -292,7 +292,7 @@ export function ImproveView() {
       {llm && !llm.configured ? (
         <div className="mb-5">
           <Alert tone="warn" title="Candidate generation needs an LLM key">
-            {llm.hint ?? "Set GEMINI_API_KEY in OASIS/.env and restart the backend to enable generation."}
+            {llm.hint ?? "Set GEMINI_API_KEY in backend/.env and restart the backend to enable generation."}
           </Alert>
         </div>
       ) : null}

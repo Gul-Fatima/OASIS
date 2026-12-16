@@ -1,8 +1,8 @@
 """Shared configuration for OASIS modules.
 
-Loads environment variables from ``OASIS/.env`` (if present) and exposes
-small typed accessors. This is the only place configuration is read from,
-so modules never hardcode secrets or paths.
+Loads environment variables from ``backend/.env`` and ``OASIS/.env`` (if
+present) and exposes small typed accessors. This is the only place module
+configuration is read from, so modules never hardcode secrets or paths.
 
 The parser is intentionally dependency-free: OASIS ships without
 ``python-dotenv`` and a .env file is a handful of ``KEY=value`` lines.
@@ -20,44 +20,53 @@ _loaded = False
 
 
 def load_env(path: Path | None = None, override: bool = False) -> Path | None:
-    """Populate ``os.environ`` from ``OASIS/.env``.
+    """Populate ``os.environ`` from the backend and root env files.
 
     Existing environment variables win unless ``override`` is True, so a
     value exported in the shell is never silently replaced by the file.
 
-    Returns the path that was read, or None if no file exists.
+    If ``path`` is provided, only that file is read. Otherwise backend
+    settings take precedence over root settings. Returns the first path read,
+    or None if no file exists.
     """
     global _loaded
 
-    env_path = Path(path) if path is not None else _ENV_FILE
-    if not env_path.exists():
-        _loaded = True
-        return None
-
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
+    env_paths = (
+        [Path(path)]
+        if path is not None
+        else [OASIS_ROOT / "backend" / ".env", _ENV_FILE]
+    )
+    first_loaded_path = None
+    for env_path in env_paths:
+        if not env_path.exists():
             continue
-        if line.startswith("export "):
-            line = line[len("export ") :].strip()
-        if "=" not in line:
-            continue
+        if first_loaded_path is None:
+            first_loaded_path = env_path
 
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip()
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export ") :].strip()
+            if "=" not in line:
+                continue
 
-        # Strip one layer of matching quotes.
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-            value = value[1:-1]
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip()
 
-        if not key:
-            continue
-        if override or key not in os.environ:
-            os.environ[key] = value
+            # Strip one layer of matching quotes.
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+
+            if not key:
+                continue
+            if override or key not in os.environ:
+                os.environ[key] = value
 
     _loaded = True
-    return env_path
+    return first_loaded_path
 
 
 def _ensure_loaded() -> None:

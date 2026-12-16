@@ -10,9 +10,10 @@
  */
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { accountLabel, clearSession, readSession, type AuthUser } from "@/lib/auth";
 import { apiGet } from "@/lib/api";
 import {
   STAGES,
@@ -41,18 +42,6 @@ const UTILITY_NAV: NavItem[] = [
     label: "Prompt lab",
     hint: "Copy an LLM prompt",
     icon: "M8 8l-4 4 4 4m8-8 4 4-4 4m-3-11-2 14",
-  },
-  {
-    href: "/taxonomy",
-    label: "Taxonomy",
-    hint: "The 12 smell categories",
-    icon: "M4 6h16M4 12h16M4 18h10",
-  },
-  {
-    href: "/history",
-    label: "Decision history",
-    hint: "Recorded accept / reject",
-    icon: "M12 7v5l3 2M21 12a9 9 0 1 1-3-6.7",
   },
 ];
 
@@ -216,6 +205,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Initial value must match the server render (dark); the real value is
   // read after mount, from the attribute the root layout script already set.
   const [theme, setTheme] = useState<Theme>("dark");
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const router = useRouter();
 
   useEffect(() => {
     let cancelled = false;
@@ -241,7 +232,14 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark");
+    setUser(readSession()?.user ?? null);
   }, []);
+
+  function signOut() {
+    clearSession();
+    setUser(null);
+    router.replace("/signin");
+  }
 
   function toggleTheme() {
     const next: Theme = theme === "light" ? "dark" : "light";
@@ -312,56 +310,117 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span>Overview</span>
           </Link>
 
-          <p className="overline mb-2 px-2">Workflow</p>
-          {STAGES.map((stage) => (
-            <StageNavItem
-              key={stage.id}
-              href={stage.href}
-              number={stage.number}
-              label={stage.title}
-              hint={progress[stage.id].hint}
-              progress={progress[stage.id]}
-              active={isActive(pathname, stage.href)}
-              recommended={recommendedStage === stage.id}
-            />
-          ))}
+          {user?.account_type === "individual" ? (
+            <Link
+              href="/projects"
+              aria-current={isActive(pathname, "/projects") ? "page" : undefined}
+              className={`mb-3 flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
+                isActive(pathname, "/projects")
+                  ? "bg-accent-soft/70 font-semibold text-ink"
+                  : "text-muted hover:bg-surface-2 hover:text-ink"
+              }`}
+            >
+              <Icon path="M4 5h16M4 12h16M4 19h16M7 5v14" />
+              <span>Projects</span>
+            </Link>
+          ) : null}
 
-          <details className="mt-4 px-2" open={UTILITY_NAV.some((item) => isActive(pathname, item.href)) || undefined}>
-            <summary className="overline mb-2 cursor-pointer select-none">More tools</summary>
-            {UTILITY_NAV.map((item) => {
-            const active = isActive(pathname, item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={`mb-0.5 flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
-                  active
-                    ? "bg-accent-soft/70 font-semibold text-ink"
-                    : "text-muted hover:bg-surface-2 hover:text-ink"
-                }`}
-                title={item.hint}
-              >
-                <Icon path={item.icon} />
-                <span className="truncate">{item.label}</span>
-              </Link>
-            );
-            })}
-          </details>
+          {user?.account_type === "company" ? (
+            <>
+              <p className="overline mb-2 px-2">Organization</p>
+              {[
+                { href: "/company/projects", label: "Projects", icon: "M4 5h16M4 12h16M4 19h16M7 5v14" },
+                { href: "/company/team", label: "Team", icon: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-3.87M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm10-5a4 4 0 0 1 0 8" },
+                { href: "/company/analytics", label: "Energy analytics", icon: "M3 3v18h18M7 14l4-4 4 4 6-7" },
+                { href: "/company/ci", label: "CI/CD", icon: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" },
+                { href: "/company/reports", label: "Reports", icon: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8m-8 4h8" },
+                { href: "/company/settings", label: "Company settings", icon: SETTINGS_NAV.icon },
+              ].map((item) => {
+                const active = isActive(pathname, item.href);
+                return (
+                  <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined}
+                    className={`mb-0.5 flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
+                      active ? "bg-accent-soft/70 font-semibold text-ink" : "text-muted hover:bg-surface-2 hover:text-ink"
+                    }`}>
+                    <Icon path={item.icon} /><span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </>
+          ) : user?.account_type !== "admin" ? (
+            <>
+              <p className="overline mb-2 px-2">Workflow</p>
+              {STAGES.map((stage) => (
+                <StageNavItem
+                  key={stage.id}
+                  href={stage.href}
+                  number={stage.number}
+                  label={stage.title}
+                  hint={progress[stage.id].hint}
+                  progress={progress[stage.id]}
+                  active={isActive(pathname, stage.href)}
+                  recommended={recommendedStage === stage.id}
+                />
+              ))}
+
+              <details className="mt-4 px-2" open={UTILITY_NAV.some((item) => isActive(pathname, item.href)) || undefined}>
+                <summary className="overline mb-2 cursor-pointer select-none">More tools</summary>
+                {UTILITY_NAV.map((item) => {
+                  const active = isActive(pathname, item.href);
+                  return (
+                    <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined}
+                      className={`mb-0.5 flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm transition ${
+                        active ? "bg-accent-soft/70 font-semibold text-ink" : "text-muted hover:bg-surface-2 hover:text-ink"
+                      }`} title={item.hint}>
+                      <Icon path={item.icon} /><span className="truncate">{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </details>
+            </>
+          ) : null}
         </nav>
 
         <div className="border-t border-line px-4 py-3">
-          <Link
-            href={SETTINGS_NAV.href}
-            className={`mb-2.5 flex items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] transition ${
-              isActive(pathname, SETTINGS_NAV.href)
-                ? "bg-accent-soft/70 font-semibold text-ink"
-                : "text-muted hover:text-ink"
-            }`}
-          >
-            <Icon path={SETTINGS_NAV.icon} />
-            {SETTINGS_NAV.label}
-          </Link>
+          {user ? (
+            <div className="mb-2.5 rounded-lg border border-line bg-surface-2 px-2.5 py-2">
+              <p className="truncate text-xs font-medium text-ink" title={user.full_name}>
+                {user.full_name}
+              </p>
+              <p className="truncate text-[11px] text-muted" title={user.email}>
+                {user.company_name ? `${user.company_name} · ` : ""}
+                {accountLabel(user.account_type)}
+              </p>
+              {user.account_type === "admin" ? (
+                <Link
+                  href="/admin"
+                  className="mt-1.5 block text-[11px] font-medium text-accent hover:underline"
+                >
+                  Platform administration
+                </Link>
+              ) : null}
+              <button
+                type="button"
+                onClick={signOut}
+                className="mt-1.5 text-[11px] font-medium text-accent hover:underline"
+              >
+                Sign out
+              </button>
+            </div>
+          ) : null}
+          {user?.account_type === "admin" ? (
+            <Link
+              href={SETTINGS_NAV.href}
+              className={`mb-2.5 flex items-center gap-2 rounded-lg px-2 py-1.5 text-[11px] transition ${
+                isActive(pathname, SETTINGS_NAV.href)
+                  ? "bg-accent-soft/70 font-semibold text-ink"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              <Icon path={SETTINGS_NAV.icon} />
+              {SETTINGS_NAV.label}
+            </Link>
+          ) : null}
 
           <ThemeButton theme={theme} onToggle={toggleTheme} />
 

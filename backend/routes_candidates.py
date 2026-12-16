@@ -24,9 +24,9 @@ from pydantic import BaseModel, Field
 
 from modules.candidate_generation import (
     CandidateGenerator,
-    GeminiClient,
     LLMError,
     LLMNotConfigured,
+    LLMClient,
 )
 from modules.candidate_ranking import RankWeights, rank_candidates
 from modules.code_understanding.language_config import get_language_config_manager
@@ -166,17 +166,17 @@ def _sse(event: dict) -> str:
 @router.get("/llm/status")
 def llm_status() -> dict:
     """Report whether candidate generation is configured (never the key)."""
-    return GeminiClient().status()
+    return LLMClient().status()
 
 
 @router.get("/llm/models")
 def llm_models() -> dict:
     """List models available to the configured key (diagnostics)."""
-    client = GeminiClient()
+    client = LLMClient()
     if not client.is_configured:
         raise HTTPException(
             status_code=409,
-            detail="No Gemini API key configured. Set GEMINI_API_KEY in OASIS/.env.",
+            detail=client.status()["hint"],
         )
 
     try:
@@ -453,7 +453,7 @@ def run_pipeline(request: PipelineRequest) -> StreamingResponse:
                     "type": "error",
                     "message": (
                         "Candidate generation is not configured. Set GEMINI_API_KEY "
-                        "in OASIS/.env and restart the backend."
+                        "for Gemini in backend/.env and restart the backend."
                     ),
                 })
                 return

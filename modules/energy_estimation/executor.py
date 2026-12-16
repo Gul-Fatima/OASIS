@@ -1,10 +1,38 @@
 import os
+import re
 import subprocess
 import tempfile
 import threading
 import time
 
 import psutil
+
+
+class DependencySetupBlocked(RuntimeError):
+    """Raised when a package-manager command would install code on the host."""
+
+
+_DEPENDENCY_SETUP_COMMAND = re.compile(
+    r"\b(?:"
+    r"pip(?:[0-9.]*)?\s+install|"
+    r"uv\s+(?:pip\s+)?(?:install|sync)\b|"
+    r"poetry\s+(?:install|sync)\b|"
+    r"pipenv\s+(?:install|sync)\b|"
+    r"(?:conda|mamba)\s+(?:install|create|env\s+(?:create|update))\b|"
+    r"npm\s+(?:install|ci|add|i)\b|"
+    r"pnpm\s+(?:install|i|add)\b|"
+    r"yarn\s+(?:install|add)\b|"
+    r"bun\s+(?:install|add)\b|"
+    r"composer\s+install|"
+    r"bundle\s+install|"
+    r"gem\s+install|"
+    r"cargo\s+install|"
+    r"go\s+(?:install|get|mod\s+(?:download|tidy|vendor))\b|"
+    r"dotnet\s+(?:restore|add\s+package)|"
+    r"python(?:[0-9.]*)?\s+setup\.py\s+install"
+    r")",
+    re.IGNORECASE,
+)
 
 
 class ProjectExecutor:
@@ -43,6 +71,12 @@ class ProjectExecutor:
 
     def start(self):
         """Start the project process without blocking."""
+        if _DEPENDENCY_SETUP_COMMAND.search(self.command):
+            raise DependencySetupBlocked(
+                "Package installation is disabled because no isolated sandbox "
+                "runtime is available. Use a sandboxed environment to install "
+                "project dependencies, then run the project command."
+            )
 
         print()
         print("=" * 60)

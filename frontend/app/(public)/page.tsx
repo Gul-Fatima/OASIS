@@ -37,16 +37,16 @@ export default function LandingPage() {
 
           <nav className="flex items-center gap-3">
             <Link
-              href="/taxonomy"
+              href="/signin"
               className="rounded-lg px-3 py-2 text-sm font-medium text-[#45495A] hover:bg-[#F7F7FC]"
             >
-              Taxonomy
+              Sign in
             </Link>
             <Link
-              href="/home"
+              href="/signup"
               className="rounded-lg bg-[#176B48] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#12583B]"
             >
-              Open workspace
+              Create account
             </Link>
           </nav>
         </div>
@@ -75,11 +75,17 @@ export default function LandingPage() {
 
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
-              href="/home"
+              href="/signup"
               className="inline-flex items-center gap-2 rounded-lg bg-[#176B48] px-5 py-3 text-sm font-medium text-white transition hover:bg-[#12583B]"
             >
-              Open the workspace
+              Create an account
               <span aria-hidden="true">→</span>
+            </Link>
+            <Link
+              href="/signin"
+              className="rounded-lg border border-[#DDDCE8] bg-white px-5 py-3 text-sm font-medium text-[#343746] transition hover:bg-[#F1F0F8]"
+            >
+              Sign in
             </Link>
             <a
               href="#how-it-works"

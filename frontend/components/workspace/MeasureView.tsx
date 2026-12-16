@@ -182,6 +182,11 @@ export function MeasureView() {
         title="Measure real energy use"
         description="Run the project under CodeCarbon. This baseline is what candidates are compared against."
       />
+      <div className="mb-5">
+        <Alert tone="warn" title="Use trusted code only">
+          Project commands execute on the backend host. Dependency installation is blocked until an isolated sandbox is available; install packages only in a sandboxed environment before measuring.
+        </Alert>
+      </div>
       <Card className="mb-5">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <label className="block">

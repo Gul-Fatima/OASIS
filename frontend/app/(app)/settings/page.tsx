@@ -3,7 +3,7 @@
 /**
  * Settings: what the backend has been configured with.
  *
- * Read-only by design — configuration lives in OASIS/.env so it is never sent
+ * Read-only by design — configuration lives in backend/.env so it is never sent
  * over the wire or edited from the browser. The API key itself is never
  * returned by the backend.
  */
@@ -65,7 +65,7 @@ export default function SettingsPage() {
       <PageHeader
         overline="Configuration"
         title="Settings"
-        description="Runtime configuration is read from OASIS/.env on the backend. This page reports what is active and helps you verify it."
+        description="Runtime configuration is read from backend/.env (or OASIS/.env) on the backend. This page reports what is active and helps you verify it."
       />
 
       <section className="mb-6">
@@ -103,7 +103,7 @@ export default function SettingsPage() {
             <div className="mt-4">
               <Alert tone="warn" title="Candidate generation is disabled">
                 {llm.hint ??
-                  "Set GEMINI_API_KEY in OASIS/.env and restart the backend."}
+                  "Set GEMINI_API_KEY in backend/.env and restart the backend."}
               </Alert>
             </div>
           ) : null}
@@ -155,16 +155,28 @@ export default function SettingsPage() {
           >
             <div className="space-y-4">
               <div>
-                <p className="overline mb-1.5">1 · OASIS/.env</p>
+                <p className="overline mb-1.5">1 · backend/.env</p>
                 <CodeBlock
                   maxHeight={200}
-                  code={`# Required for candidate generation
-GEMINI_API_KEY=your-key-here
+                  code={`                  # Keep existing database settings
+                  AI_PROVIDER=gemini
+                  GEMINI_API_KEY=your_gemini_api_key_here
+                  GEMINI_MODEL=gemini-3.8-flash
+                  GEMINI_TIMEOUT_SECONDS=120
+                  GEMINI_MAX_OUTPUT_TOKENS=10000
 
-# Optional overrides
-GEMINI_MODEL=gemini-3.8-flash
-GEMINI_TIMEOUT_SECONDS=120
-GEMINI_MAX_OUTPUT_TOKENS=8192`}
+# Optional Hugging Face provider
+                  AI_PROVIDER=huggingface
+                  HF_TOKEN=hf_your_actual_token
+                  HF_MODEL=Qwen/Qwen2.5-Coder-32B-Instruct:cheapest
+                  HF_BASE_URL=https://router.huggingface.co/v1
+                  HF_TIMEOUT_SECONDS=120
+                  HF_MAX_OUTPUT_TOKENS=8192
+
+# Optional OpenAI provider
+                  AI_PROVIDER=openai
+                  OPENAI_API_KEY=your_openai_api_key_here
+                  OPENAI_MODEL=gpt-6.3-astra`}
                 />
               </div>
 

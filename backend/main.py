@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from modules.energy_estimation.project import Project
-from modules.energy_estimation.executor import ProjectExecutor
+from modules.energy_estimation.executor import DependencySetupBlocked, ProjectExecutor
 from modules.energy_estimation.estimator import EnergyEstimator
 from modules.code_understanding import folder as folder_analysis
 from modules.code_understanding.parser import parse_code
@@ -30,6 +30,10 @@ from modules.energy_detection.rulebase import load_kb
 from modules.energy_detection.selftest import run_selftest
 from modules.energy_detection.opportunities import analyze as analyze_opportunities
 
+from backend.routes_auth import router as auth_router
+from backend.routes_admin import router as admin_router
+from backend.routes_company import router as company_router
+from backend.routes_user import router as individual_router
 from backend.routes_candidates import router as candidates_router
 from backend.routes_ci_regression import router as ci_regression_router
 
@@ -57,6 +61,11 @@ app.add_middleware(
 )
 
 
+app.include_router(auth_router)
+app.include_router(admin_router)
+app.include_router(individual_router)
+app.include_router(company_router)
+
 # Candidate pipeline routes (generate → rank → verify → benchmark → decide).
 app.include_router(candidates_router)
 
@@ -73,6 +82,7 @@ app.include_router(ci_regression_router)
 # ============================================================
 
 _active_run = {
+    "run_id": None,
     "estimator": None,
     "executor": None,
 }
@@ -80,16 +90,24 @@ _active_run = {
 _active_run_lock = threading.Lock()
 
 
-def _set_active_run(estimator, executor):
+def _set_active_run(estimator, executor, run_id):
     with _active_run_lock:
+        if _active_run["estimator"] is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="An energy measurement is already running.",
+            )
+        _active_run["run_id"] = run_id
         _active_run["estimator"] = estimator
         _active_run["executor"] = executor
 
 
-def _clear_active_run():
+def _clear_active_run(run_id):
     with _active_run_lock:
-        _active_run["estimator"] = None
-        _active_run["executor"] = None
+        if _active_run["run_id"] == run_id:
+            _active_run["run_id"] = None
+            _active_run["estimator"] = None
+            _active_run["executor"] = None
 
 
 # ============================================================
@@ -319,6 +337,7 @@ def estimate_energy(request: EnergyRequest):
         estimator = EnergyEstimator(output_dir="results")
         result = estimator.estimate(executor)
         result = _enrich_with_project(result, project)
+        estimator.save_result(result)
 
         print()
         print("Returning CodeCarbon measurement to frontend...")
@@ -334,6 +353,9 @@ def estimate_energy(request: EnergyRequest):
 
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+    except DependencySetupBlocked as e:
+        raise HTTPException(status_code=503, detail=str(e))
 
     except Exception as e:
         print()
@@ -385,9 +407,10 @@ def estimate_energy_stream(request: EnergyRequest):
         )
 
         estimator = EnergyEstimator(output_dir="results")
+        run_id = estimator.run_id
+        _set_active_run(estimator, executor, run_id)
 
         def event_generator():
-            _set_active_run(estimator, executor)
             try:
                 if request.continuous:
                     snapshots = estimator.estimate_continuous(
@@ -407,6 +430,8 @@ def estimate_energy_stream(request: EnergyRequest):
                         snapshot,
                         project,
                     )
+                    if snapshot.get("final"):
+                        estimator.save_result(snapshot)
                     payload = json.dumps(snapshot, default=str)
                     yield f"data: {payload}\n\n"
 
@@ -421,7 +446,7 @@ def estimate_energy_stream(request: EnergyRequest):
                 yield f"data: {error_payload}\n\n"
 
             finally:
-                _clear_active_run()
+                _clear_active_run(run_id)
 
         return StreamingResponse(
             event_generator(),
@@ -438,6 +463,9 @@ def estimate_energy_stream(request: EnergyRequest):
 
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+    except DependencySetupBlocked as e:
+        raise HTTPException(status_code=503, detail=str(e))
 
     except Exception as e:
         print()
@@ -483,6 +511,10 @@ def stop_energy_measurement():
             executor.stop()
         except Exception as e:
             print("Executor stop warning:", e)
+            raise HTTPException(
+                status_code=500,
+                detail="The project process could not be stopped cleanly.",
+            ) from e
 
     return {
         "status": "stopping",
