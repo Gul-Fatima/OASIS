@@ -26,6 +26,12 @@ type NavItem = { href: string; label: string; icon: string; hint: string };
 
 const UTILITY_NAV: NavItem[] = [
   {
+    href: "/repositories",
+    label: "Repositories",
+    hint: "Connect GitHub and generate CI",
+    icon: "M8 3h8l3 3v15H5V3h3zm8 0v4h4M8 11h8M8 15h8M8 7h3",
+  },
+  {
     href: "/ci",
     label: "CI regression",
     hint: "Catch energy regressions in PRs",

@@ -49,9 +49,21 @@ async function request<T>(
   path: string,
   init: RequestInit,
 ): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (typeof window !== "undefined" && !headers.has("Authorization")) {
+    try {
+      const raw = window.localStorage.getItem("oasis-session");
+      if (raw) {
+        const session = JSON.parse(raw) as { token?: string };
+        if (session.token) headers.set("Authorization", `Bearer ${session.token}`);
+      }
+    } catch {
+      /* no authenticated session */
+    }
+  }
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, init);
+    response = await fetch(`${API_BASE}${path}`, { ...init, headers });
   } catch (error) {
     throw new ApiError(
       0,

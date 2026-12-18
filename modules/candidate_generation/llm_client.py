@@ -7,7 +7,8 @@ instead of a stack trace.
 
 Configuration (environment variables, ``backend/.env``, or ``OASIS/.env``):
 
-    AI_PROVIDER                             "huggingface" or "openai"
+    LLM_PROVIDER                            "ollama", "huggingface", "gemini", or "openai"
+    AI_PROVIDER                             legacy provider setting
     GEMINI_API_KEY                          required for Gemini
     GEMINI_MODEL                            default Gemini model
     GEMINI_TIMEOUT_SECONDS                  default 120
@@ -22,6 +23,11 @@ Configuration (environment variables, ``backend/.env``, or ``OASIS/.env``):
     OpenAI compatibility variables:
     OPENAI_API_KEY                          required
     OPENAI_MODEL                            default OpenAI model
+
+    Ollama variables:
+    OLLAMA_BASE_URL                         default http://localhost:11434
+    OLLAMA_MODEL                            default qwen2.5-coder:7b
+    OLLAMA_TIMEOUT                          default 300
 
 The key is never logged, serialized into a response, or included in errors.
 """
@@ -42,6 +48,8 @@ DEFAULT_OPENAI_MODEL = "gpt-6.3-astra"
 DEFAULT_OPENAI_API_BASE = "https://api.openai.com/v1"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta"
+DEFAULT_OLLAMA_MODEL = "qwen2.5-coder:7b"
+DEFAULT_OLLAMA_API_BASE = "http://localhost:11434"
 
 _FENCE_RE = re.compile(r"```(?:json|python|[\w+-]*)?\s*(.*?)```", re.DOTALL)
 
@@ -113,9 +121,12 @@ class LLMClient:
         provider: str | None = None,
     ) -> None:
         self.provider = (
-            provider or get_env("AI_PROVIDER", "huggingface") or "huggingface"
+            provider
+            or get_env("LLM_PROVIDER")
+            or get_env("AI_PROVIDER", "huggingface")
+            or "huggingface"
         ).strip().lower()
-        if self.provider not in {"gemini", "huggingface", "openai"}:
+        if self.provider not in {"gemini", "huggingface", "openai", "ollama"}:
             self.provider = "huggingface"
 
         if self.provider == "gemini":
@@ -142,7 +153,7 @@ class LLMClient:
             ).rstrip("/")
             self.timeout = timeout or get_env_float("HF_TIMEOUT_SECONDS", 120.0)
             self.max_output_tokens = get_env_int("HF_MAX_OUTPUT_TOKENS", 8192)
-        else:
+        elif self.provider == "openai":
             self.api_key = (
                 api_key.strip()
                 if api_key is not None
@@ -154,14 +165,30 @@ class LLMClient:
             ).rstrip("/")
             self.timeout = timeout or get_env_float("OPENAI_TIMEOUT_SECONDS", 120.0)
             self.max_output_tokens = get_env_int("OPENAI_MAX_OUTPUT_TOKENS", 8192)
+        else:
+            self.api_key = None
+            self.model = model or get_env("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL) or DEFAULT_OLLAMA_MODEL
+            base_url = (
+                api_base or get_env("OLLAMA_BASE_URL", DEFAULT_OLLAMA_API_BASE) or DEFAULT_OLLAMA_API_BASE
+            ).rstrip("/")
+            self.api_base = base_url if base_url.endswith("/v1") else f"{base_url}/v1"
+            self.timeout = timeout or get_env_float("OLLAMA_TIMEOUT", 300.0)
+            self.max_output_tokens = get_env_int("OLLAMA_MAX_OUTPUT_TOKENS", 8192)
 
     @property
     def provider_name(self) -> str:
-        names = {"gemini": "Gemini", "huggingface": "Hugging Face", "openai": "OpenAI"}
+        names = {
+            "gemini": "Gemini",
+            "huggingface": "Hugging Face",
+            "openai": "OpenAI",
+            "ollama": "Ollama",
+        }
         return names[self.provider]
 
     @property
     def is_configured(self) -> bool:
+        if self.provider == "ollama":
+            return True
         if not self.api_key:
             return False
         placeholders = {
@@ -179,6 +206,8 @@ class LLMClient:
             hint = "Set HF_TOKEN in backend/.env to enable Hugging Face candidate generation."
         elif self.provider == "openai" and not self.is_configured:
             hint = "Set OPENAI_API_KEY in backend/.env to enable OpenAI candidate generation."
+        elif self.provider == "ollama":
+            hint = None
         else:
             hint = None
 
@@ -228,7 +257,7 @@ class LLMClient:
             "messages": messages,
             "temperature": temperature,
         }
-        if self.provider == "huggingface":
+        if self.provider in {"huggingface", "ollama"}:
             payload["max_tokens"] = max_output_tokens
         else:
             payload["max_completion_tokens"] = max_output_tokens
@@ -250,12 +279,12 @@ class LLMClient:
                     timeout=self.timeout,
                 )
             else:
+                headers = {"Content-Type": "application/json"}
+                if self.provider != "ollama":
+                    headers["Authorization"] = f"Bearer {self.api_key}"
                 response = httpx.post(
                     f"{self.api_base}/chat/completions",
-                    headers={
-                        "Content-Type": "application/json",
-                        "Authorization": f"Bearer {self.api_key}",
-                    },
+                    headers=headers,
                     json=payload,
                     timeout=self.timeout,
                 )
@@ -267,9 +296,9 @@ class LLMClient:
             raise LLMRequestError(f"Could not reach {self.provider_name}: {exc}") from exc
 
         if response.status_code >= 400:
-            detail = _provider_error_message(response).replace(
-                self.api_key or "", "[redacted]"
-            )
+            detail = _provider_error_message(response)
+            if self.api_key:
+                detail = detail.replace(self.api_key, "[redacted]")
             raise LLMRequestError(f"{self.provider_name} returned HTTP {response.status_code}: {detail}")
 
         try:
@@ -336,6 +365,11 @@ class LLMClient:
                     params={"key": self.api_key},
                     timeout=min(self.timeout, 30.0),
                 )
+            elif self.provider == "ollama":
+                response = httpx.get(
+                    f"{self.api_base}/models",
+                    timeout=min(self.timeout, 30.0),
+                )
             else:
                 response = httpx.get(
                     f"{self.api_base}/models",
@@ -346,9 +380,9 @@ class LLMClient:
             raise LLMRequestError(f"Could not reach {self.provider_name}: {exc}") from exc
 
         if response.status_code >= 400:
-            detail = _provider_error_message(response).replace(
-                self.api_key or "", "[redacted]"
-            )
+            detail = _provider_error_message(response)
+            if self.api_key:
+                detail = detail.replace(self.api_key, "[redacted]")
             raise LLMRequestError(f"{self.provider_name} returned HTTP {response.status_code}: {detail}")
 
         payload = response.json()
@@ -361,6 +395,12 @@ class LLMClient:
                 if name:
                     names.append(name)
             return names
+        if self.provider == "ollama":
+            return [
+                str(model.get("id"))
+                for model in payload.get("data", [])
+                if isinstance(model, dict) and model.get("id")
+            ]
         return [
             str(model.get("id"))
             for model in payload.get("data", [])
@@ -427,7 +467,11 @@ class LLMClient:
             limit_hint = (
                 "Increase HF_MAX_OUTPUT_TOKENS."
                 if self.provider == "huggingface"
-                else "Increase OPENAI_MAX_OUTPUT_TOKENS."
+                else (
+                    "Increase OLLAMA_MAX_OUTPUT_TOKENS."
+                    if self.provider == "ollama"
+                    else "Increase OPENAI_MAX_OUTPUT_TOKENS."
+                )
             )
             raise LLMRequestError(
                 f"{self.provider_name} stopped at the output token limit; the code was truncated. "

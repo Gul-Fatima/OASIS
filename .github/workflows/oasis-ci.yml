@@ -1,0 +1,113 @@
+name: OASIS Interactive CI/CD
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  oasis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OASIS_API_URL: ${{ secrets.OASIS_API_URL }}
+      OASIS_API_TOKEN: ${{ secrets.OASIS_API_TOKEN }}
+      OASIS_DASHBOARD_URL: ${{ secrets.OASIS_DASHBOARD_URL }}
+      OASIS_WAIT_TIMEOUT_SECONDS: ${{ secrets.OASIS_WAIT_TIMEOUT_SECONDS || '900' }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f pyproject.toml ]; then pip install -e .; fi
+
+      - name: Run tests
+        run: |
+          if [ -f pytest.ini ] || [ -d tests ] || grep -q pytest pyproject.toml 2>/dev/null; then
+            python -m pytest -q --junitxml=oasis-test-results.xml
+          fi
+
+      - name: Identify changed source files
+        id: changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.sha }}" > oasis-changed-files.txt
+          else
+            BEFORE="${{ github.event.before }}"
+            if [ -z "$BEFORE" ] || [[ "$BEFORE" =~ ^0+$ ]]; then
+              git diff-tree --no-commit-id --name-only -r "${{ github.sha }}" > oasis-changed-files.txt
+            else
+              git diff --name-only "$BEFORE" "${{ github.sha }}" > oasis-changed-files.txt
+            fi
+          fi
+          grep -Ev '(^|/)(node_modules|vendor|dist|build|target|\.git)(/|$)|\.(png|jpg|jpeg|gif|svg|pdf|zip|tar|gz|ico|so|dll|exe)$' oasis-changed-files.txt \
+            > oasis-changed-source.txt || true
+          echo "count=$(wc -l < oasis-changed-source.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Submit analysis request
+        id: submit
+        if: success() && steps.changed.outputs.count != '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$OASIS_API_URL" || { echo "OASIS_API_URL is not configured" >&2; exit 1; }
+          test -n "$OASIS_API_TOKEN" || { echo "OASIS_API_TOKEN is not configured" >&2; exit 1; }
+          CHANGED_FILES=$(python -c 'import json; print(json.dumps([x.strip() for x in open("oasis-changed-source.txt") if x.strip()]))')
+          curl --fail --silent --show-error \
+            -H "Authorization: Bearer $OASIS_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            -X POST "$OASIS_API_URL/api/ci/analyze" \
+            -d "{\"repository_url\":\"https://github.com/${{ github.repository }}\",\"owner\":\"${{ github.repository_owner }}\",\"branch\":\"${{ github.head_ref || github.ref_name }}\",\"commit_sha\":\"${{ github.sha }}\",\"changed_files\":$CHANGED_FILES,\"workflow_run_id\":\"${{ github.run_id }}\"}" \
+            > oasis-ci-response.json
+          RUN_ID=$(python -c 'import json; print(json.load(open("oasis-ci-response.json"))["run_id"])')
+          DASHBOARD_URL=$(python -c 'import json; print(json.load(open("oasis-ci-response.json"))["dashboard_url"])')
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "dashboard_url=$DASHBOARD_URL" >> "$GITHUB_OUTPUT"
+          echo "### OASIS CI/CD" >> "$GITHUB_STEP_SUMMARY"
+          echo "Analysis started: [$DASHBOARD_URL]($DASHBOARD_URL)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for developer decision
+        if: success() && steps.changed.outputs.count != '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUN_ID="${{ steps.submit.outputs.run_id }}"
+          DASHBOARD_URL="${{ steps.submit.outputs.dashboard_url }}"
+          DEADLINE=$(( $(date +%s) + OASIS_WAIT_TIMEOUT_SECONDS ))
+          while true; do
+            RESPONSE=$(curl --fail --silent --show-error \
+              -H "Authorization: Bearer $OASIS_API_TOKEN" \
+              "$OASIS_API_URL/api/ci/runs/$RUN_ID")
+            STATUS=$(python -c 'import json,sys; print(json.load(sys.stdin)["status"])' <<< "$RESPONSE")
+            echo "OASIS pipeline status: $STATUS"
+            case "$STATUS" in
+              COMPLETED|COMPLETED_WITHOUT_OPTIMIZATION|OPTIMIZATION_FAILED|ANALYSIS_FAILED)
+                break
+                ;;
+            esac
+            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+              echo "OASIS pipeline timed out waiting for developer action." >&2
+              exit 124
+            fi
+            sleep 15
+          done
+          echo "### OASIS final status" >> "$GITHUB_STEP_SUMMARY"
+          echo "Status: **$STATUS**" >> "$GITHUB_STEP_SUMMARY"
+          echo "Details: [$DASHBOARD_URL]($DASHBOARD_URL)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$STATUS" = "ANALYSIS_FAILED" ] || [ "$STATUS" = "OPTIMIZATION_FAILED" ]; then
+            exit 1
+          fi

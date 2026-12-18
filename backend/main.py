@@ -36,6 +36,8 @@ from backend.routes_company import router as company_router
 from backend.routes_user import router as individual_router
 from backend.routes_candidates import router as candidates_router
 from backend.routes_ci_regression import router as ci_regression_router
+from backend.routes_ci_pipeline import router as ci_pipeline_router
+from backend.routes_repository import router as repository_router
 
 
 # ============================================================
@@ -71,6 +73,8 @@ app.include_router(candidates_router)
 
 # CI regression / baseline tracking routes (MVP).
 app.include_router(ci_regression_router)
+app.include_router(ci_pipeline_router)
+app.include_router(repository_router)
 
 
 # ============================================================

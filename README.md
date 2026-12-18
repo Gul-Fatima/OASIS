@@ -449,6 +449,40 @@ Environment variables are read from `OASIS/.env` (see `.env.example`).
 | `GEMINI_MAX_OUTPUT_TOKENS` | `8192` | Output cap (truncation is reported as an error) |
 | `CODECARBON_API_KEY` | — | Optional Electricity Maps key so CodeCarbon resolves region-aware carbon intensity |
 | `NEXT_PUBLIC_API_BASE_URL` | `http://127.0.0.1:8000` | Frontend → backend base URL (in `frontend/.env.local`) |
+| `OASIS_API_TOKEN` | — | Required bearer token for GitHub Actions CI pipeline requests |
+| `OASIS_DASHBOARD_URL` | `http://localhost:3000` | Public dashboard origin used in CI responses and summaries |
+| `GITHUB_TOKEN` | — | Optional GitHub API token used to read changed source files |
+
+---
+
+## Interactive GitHub CI/CD pipeline
+
+Generate an OASIS workflow from the repository integration page. Configure these
+GitHub repository secrets:
+
+| Secret | Purpose |
+|---|---|
+| `OASIS_API_URL` | Public HTTPS origin of the FastAPI backend |
+| `OASIS_API_TOKEN` | Same long-random bearer token as `OASIS_API_TOKEN` in backend environment |
+| `OASIS_DASHBOARD_URL` | Public origin of the Next.js dashboard |
+| `OASIS_WAIT_TIMEOUT_SECONDS` | Optional workflow wait timeout; default is 900 seconds |
+
+The workflow submits changed files to `POST /api/ci/analyze`, publishes the
+dashboard link in the job summary and optional PR comment, then polls
+`GET /api/ci/runs/{run_id}` until terminal status or timeout. The developer
+decision is recorded at `POST /api/ci/runs/{run_id}/decision`. Approved
+optimization runs through candidate generation, ranking and syntax
+verification. Untrusted candidate behavior is not executed on the backend host;
+the original code is never automatically replaced.
+
+Run locally:
+
+```bash
+uvicorn backend.main:app --reload
+cd frontend && npm run dev
+```
+
+Open `http://localhost:3000/ci/pipeline/<run-id>` after a CI request starts a run.
 
 ---
 
