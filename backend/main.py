@@ -25,7 +25,11 @@ from modules.energy_detection.taxonomy import (
 )
 from modules.energy_detection.prompts import PROMPT_STEP_1, PROMPT_STEP_2, PROMPT_STEP_3
 from modules.energy_detection.detector import detect_smells, summarise_detections
-from modules.energy_detection.matcher import IMPLEMENTED_RULE_IDS, identify_issues
+from modules.energy_detection.matcher import (
+    IMPLEMENTED_RULE_IDS,
+    audit_rule_coverage,
+    identify_issues,
+)
 from modules.energy_detection.rulebase import load_kb
 from modules.energy_detection.selftest import run_selftest
 from modules.energy_detection.opportunities import analyze as analyze_opportunities
@@ -148,6 +152,8 @@ class RuleTestRequest(BaseModel):
     source: str
 
     path: str = "<pasted source>"
+
+    language: str = "python"
 
 
 class OptimizeRequest(BaseModel):
@@ -717,6 +723,8 @@ def get_rules():
     kb = load_kb()
     coverage = kb.coverage(IMPLEMENTED_RULE_IDS)
     supported = set(IMPLEMENTED_RULE_IDS)
+    audit = audit_rule_coverage()
+    audit_by_id = {rule["rule_id"]: rule for rule in audit["rules"]}
 
     rules = []
     for rule in kb.rules:
@@ -729,12 +737,15 @@ def get_rules():
                 "subcategory_id": rule.get("subcategory_id"),
                 "subcategory_name": rule.get("subcategory_name"),
                 "pattern": rule.get("pattern", ""),
+                "detection": rule.get("detection", ""),
                 "strategy": rule.get("strategy", ""),
                 "preconditions": rule.get("preconditions", ""),
                 "detection_mode": (rule.get("derived") or {}).get(
                     "detection_mode", "static"
                 ),
                 "has_matcher": rule["canonical_id"] in supported,
+                "matcher_status": audit_by_id[rule["canonical_id"]]["status"],
+                "matcher_status_reason": audit_by_id[rule["canonical_id"]]["reason"],
                 "duplicate_of": rule.get("duplicate_of"),
             }
         )
@@ -742,6 +753,7 @@ def get_rules():
     return {
         "rule_count": coverage["rule_count"],
         "implemented_count": coverage["implemented_count"],
+        "matcher_status_counts": audit["status_counts"],
         "implemented_rule_ids": list(IMPLEMENTED_RULE_IDS),
         "per_category": coverage["per_category"],
         "subcategories_without_rules": coverage["subcategories_without_rules"],
@@ -774,9 +786,9 @@ def rule_selftest():
 
 @app.post("/api/rules/test")
 def test_rules(request: RuleTestRequest):
-    """Match pasted Python source against the implemented structural rules."""
+    """Match pasted source against configured structural rules."""
     if not request.source.strip():
-        raise HTTPException(status_code=400, detail="Provide some Python source to test.")
+        raise HTTPException(status_code=400, detail="Provide source code to test.")
 
     try:
         print()
@@ -784,9 +796,10 @@ def test_rules(request: RuleTestRequest):
         print("            RULE MATCHER TEST REQUEST")
         print("=" * 70)
         print(f"Path       : {request.path}")
+        print(f"Language   : {request.language}")
         print(f"Characters : {len(request.source)}")
 
-        result = identify_issues(request.source, request.path)
+        result = identify_issues(request.source, request.path, request.language)
         matched = sorted({issue["rule_id"] for issue in result["issues"]})
 
         print(f"Issues     : {len(result['issues'])} ({len(matched)} rule ids)")

@@ -1,35 +1,20 @@
-"""Structural issue identification against the OKEB rule base.
+"""Declarative structural matching against the OKEB rule base.
 
-This is the layer between the parser and the knowledge base. It does *not*
-search rule text for keywords. It walks the tree-sitter AST, matches a concrete
-code shape, binds the names the strategy needs (``capture``), and checks the
-rule's preconditions where they are statically decidable (``guards``).
-
-A match produces an *opportunity*:
-
-    rule id + span + captures + guard status + strategy text
-
-The rule id is the join key into ``okeb.json``; the captures are what turn the
-prose strategy ("Iterate directly") into an applicable rewrite for one specific
-loop. That difference is the whole point: a detector that only says "you have
-inefficient iteration" forces the generator to invent a strategy, while a
-detector that says "line 7, ``for i in range(len(self.items))``, index used only
-as ``self.items[i]``" hands it ``for item in self.items``.
-
-Evidence levels follow the knowledge base, not this module:
-
-* ``static`` — the shape is decidable from the AST; guards are evaluated.
-* ``hybrid`` / ``profiling`` — not implemented here. Those rules require
-  runtime evidence, so emitting them from a static match would overstate what
-  is known. They are left to the profiler/probe stage.
-
-Matches are hypotheses about inefficiency, never measurements.
+Patterns live in ``rules.yaml`` and are evaluated by ast-grep. Tree-sitter
+nodes are used only for guard evaluation and the existing location metadata.
+Matches remain hypotheses; measured energy is reported by a separate stage.
 """
 
 from __future__ import annotations
 
+import ast
+import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Iterator
+from pathlib import Path
+from typing import Any, Iterable, Iterator, Mapping
+
+from ast_grep_py import SgNode, SgRoot
+import yaml
 
 from modules.code_understanding.adapters import get_adapter
 from modules.code_understanding.parser import parse_code
@@ -40,15 +25,123 @@ FAILED = "failed"
 UNRESOLVED = "unresolved"
 
 MUTATORS = {
-    "append", "extend", "insert", "pop", "remove", "clear", "sort", "reverse",
-    "update", "setdefault", "popitem",
+    "add", "append", "extend", "insert", "pop", "remove", "clear", "sort", "reverse",
+    "update", "setdefault", "popitem", "push", "push_back", "emplace_back",
 }
-REDUCERS = {"sum", "max", "min", "any", "all"}
+
+RULES_PATH = Path(__file__).with_name("rules.yaml")
 
 
-# ============================================================
-# AST HELPERS
-# ============================================================
+@dataclass(frozen=True)
+class RulePattern:
+    rule_id: str
+    language: str
+    pattern: str
+    captures: Mapping[str, Any]
+    guards: tuple[Mapping[str, Any], ...]
+    requires: tuple[Mapping[str, Any], ...]
+    rewrite_hint: Any
+    location: str = "match"
+
+
+def _load_rule_config() -> tuple[tuple[RulePattern, ...], dict[str, set[str]]]:
+    with RULES_PATH.open("r", encoding="utf-8") as handle:
+        config = yaml.safe_load(handle)
+    if not isinstance(config, dict) or config.get("version") != 1:
+        raise ValueError(f"Unsupported energy detection rules config: {RULES_PATH}")
+
+    entries = config.get("rules")
+    if not isinstance(entries, list):
+        raise ValueError(f"'rules' must be a list in {RULES_PATH}")
+
+    patterns: list[RulePattern] = []
+    seen_patterns: dict[tuple[str, str], str] = {}
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Rule entry {index} in {RULES_PATH} must be an object")
+        rule_id = str(entry.get("id", "")).strip()
+        language = str(entry.get("language", "")).strip().lower()
+        pattern = str(entry.get("pattern", "")).strip()
+        if not rule_id or not language or not pattern:
+            raise ValueError(f"Rule entry {index} in {RULES_PATH} needs id, language, and pattern")
+        known_rule = load_kb().rule(rule_id)
+        if known_rule is None:
+            raise ValueError(f"Rule entry {index} references unknown OKEB id {rule_id!r}")
+        if known_rule.get("duplicate_of"):
+            raise ValueError(
+                f"Rule entry {index} configures declared alias {rule_id!r}; "
+                "configure only its canonical OKEB rule"
+            )
+        key = (language, pattern)
+        previous_rule = seen_patterns.get(key)
+        if previous_rule is not None:
+            raise ValueError(
+                f"Duplicate ast-grep pattern for {language}: {pattern!r} "
+                f"is configured for both {previous_rule} and {rule_id}"
+            )
+        seen_patterns[key] = rule_id
+        patterns.append(
+            RulePattern(
+                rule_id=canonical_rule_id(rule_id),
+                language=language,
+                pattern=pattern,
+                captures=entry.get("captures") or {},
+                guards=tuple(entry.get("guards") or ()),
+                requires=tuple(entry.get("requires") or ()),
+                rewrite_hint=entry.get("rewrite_hint", ""),
+                location=str(entry.get("location", "match")),
+            )
+        )
+
+    overrides = {
+        canonical_rule_id(str(winner)): {
+            canonical_rule_id(str(loser)) for loser in losers
+        }
+        for winner, losers in (config.get("specificity_overrides") or {}).items()
+    }
+    return tuple(patterns), overrides
+
+
+MATCHERS, SPECIFICITY_OVERRIDES = _load_rule_config()
+MATCHER_LANGUAGES: tuple[str, ...] = tuple(
+    sorted({pattern.language for pattern in MATCHERS})
+)
+IMPLEMENTED_RULE_IDS: tuple[str, ...] = tuple(
+    dict.fromkeys(pattern.rule_id for pattern in MATCHERS)
+)
+
+
+@dataclass
+class Guard:
+    name: str
+    status: str
+    detail: str = ""
+
+    def to_dict(self) -> dict[str, str]:
+        return {"name": self.name, "status": self.status, "detail": self.detail}
+
+
+@dataclass
+class Match:
+    rule_id: str
+    node: Any
+    capture: dict[str, str] = field(default_factory=dict)
+    guards: list[Guard] = field(default_factory=list)
+    rewrite_hint: str = ""
+
+    @property
+    def guard_status(self) -> str:
+        statuses = {guard.status for guard in self.guards}
+        if FAILED in statuses:
+            return FAILED
+        if UNRESOLVED in statuses:
+            return UNRESOLVED
+        return "resolved"
+
+    @property
+    def confidence(self) -> str:
+        return "high" if self.guard_status == "resolved" else "medium"
+
 
 def _text(node: Any) -> str:
     return node.text.decode("utf-8", errors="replace")
@@ -82,11 +175,6 @@ def _field(node: Any, name: str) -> Any:
     return None if node is None else node.child_by_field_name(name)
 
 
-def _call_name(call: Any) -> str | None:
-    function = _field(call, "function")
-    return None if function is None else _text(function)
-
-
 def _positional_args(call: Any) -> list[Any]:
     arguments = _field(call, "arguments")
     if arguments is None:
@@ -106,7 +194,7 @@ def _previous_sibling(node: Any) -> Any:
     siblings = _siblings(node)
     for index, sibling in enumerate(siblings):
         if _same(sibling, node):
-            return siblings[index - 1] if index > 0 else None
+            return siblings[index - 1] if index else None
     return None
 
 
@@ -119,17 +207,47 @@ def _next_sibling(node: Any) -> Any:
 
 
 def _nearest_loop(node: Any) -> Any:
-    """Innermost loop containing ``node`` (None outside any loop)."""
     current = node.parent
     while current is not None:
-        if current.type in {"for_statement", "while_statement"}:
+        if current.type in {
+            "for_statement", "for_range_loop", "while_statement", "for_in_statement",
+            "enhanced_for_statement",
+        }:
+            return current
+        current = current.parent
+    return None
+
+
+def _inside_async_function(node: Any) -> bool:
+    function_types = {
+        "arrow_function", "function_declaration", "function_definition",
+        "function_expression", "method_definition",
+    }
+    current = node
+    while current is not None:
+        if current.type in function_types:
+            return any(
+                not child.is_named and _text(child) == "async"
+                for child in current.children
+            )
+        current = current.parent
+    return False
+
+
+def _nearest_function(node: Any) -> Any:
+    function_types = {
+        "arrow_function", "function_declaration", "function_definition",
+        "function_expression", "method_definition",
+    }
+    current = node.parent
+    while current is not None:
+        if current.type in function_types:
             return current
         current = current.parent
     return None
 
 
 def _single_assignment_name(statement: Any) -> tuple[str, Any] | None:
-    """Return ``(name, value_node)`` for ``x = expr`` / ``x: T = expr``."""
     if statement is None or statement.type != "expression_statement":
         return None
     assignment = statement.named_children[0] if statement.named_children else None
@@ -142,73 +260,19 @@ def _single_assignment_name(statement: Any) -> tuple[str, Any] | None:
     return _text(left), right
 
 
-def _collection_mutated(body: Any, collection: str) -> bool:
-    """True when ``collection`` is mutated inside ``body``."""
-    for node in _walk(body):
-        if node.type == "call":
-            function = _field(node, "function")
-            if (
-                function is not None
-                and function.type == "attribute"
-                and _text(_field(function, "object")) == collection
-                and _text(_field(function, "attribute")) in MUTATORS
-            ):
-                return True
-        if node.type in {"assignment", "augmented_assignment"}:
-            left = _field(node, "left")
-            if left is not None and _text(left).startswith(f"{collection}["):
-                return True
-            if left is not None and left.type == "identifier" and _text(left) == collection:
-                return True
-    return False
-
-
-def _is_range_len(iterable: Any) -> Any:
-    """Return the collection node of ``range(len(collection))``, else None."""
-    if iterable is None or iterable.type != "call":
-        return None
-    if _call_name(iterable) != "range":
-        return None
-    arguments = _positional_args(iterable)
-    if len(arguments) != 1:
-        return None
-    inner = arguments[0]
-    if inner.type != "call" or _call_name(inner) != "len":
-        return None
-    inner_arguments = _positional_args(inner)
-    if len(inner_arguments) != 1:
-        return None
-    return inner_arguments[0]
-
-
 def _comparison_parts(node: Any) -> tuple[list[Any], list[str]]:
     operands = list(node.named_children)
     operators = [child.type for child in node.children if not child.is_named]
     return operands, operators
 
 
-def _reduction_source(iterable: Any, item: str, index_name: str) -> str:
-    """The collection a built-in reducer should receive for ``item``.
-
-    ``for i in range(len(xs))`` with ``if xs[i] > best`` reduces ``xs``, not
-    ``range(len(xs))``, so the index wrapper is unwrapped before the hint is
-    built.
-    """
-    collection = _is_range_len(iterable)
-    if collection is not None and item == f"{_text(collection)}[{index_name}]":
-        return _text(collection)
-    return _text(iterable) if iterable is not None else ""
-
-
-def _is_empty_container_check(condition: Any) -> tuple[str, str] | None:
-    """Return ``(collection, operator)`` for a ``len(x) == 0`` style check."""
-    if condition is None:
+def _is_empty_container_check(node: Any) -> tuple[str, str] | None:
+    if node is None:
         return None
-    node = condition
     if node.type == "boolean_operator":
         for child in node.named_children:
             found = _is_empty_container_check(child)
-            if found:
+            if found is not None:
                 return found
         return None
     if node.type != "comparison_operator":
@@ -222,529 +286,24 @@ def _is_empty_container_check(condition: Any) -> tuple[str, str] | None:
     for index in (0, 1):
         candidate = operands[index]
         other = operands[1 - index]
+        function = _field(candidate, "function") if candidate.type == "call" else None
         if (
             candidate.type == "call"
-            and _call_name(candidate) == "len"
+            and function is not None
+            and _text(function) == "len"
             and len(_positional_args(candidate)) == 1
             and other.type in {"integer", "float"}
         ):
             collection = _positional_args(candidate)[0]
             if collection.type not in {"identifier", "attribute"}:
                 return None
-            # Only zero means emptiness. Accepting 1 would rewrite
-            # ``len(x) == 1`` / ``len(x) > 1`` to ``if x:``, which changes
-            # behaviour for single-element and multi-element containers.
-            zero = _text(other).strip()
-            if zero not in {"0", "0.0"}:
+            if _text(other).strip() not in {"0", "0.0"}:
                 return None
             return _text(collection), operator
     return None
 
 
-# ============================================================
-# MATCH MODEL
-# ============================================================
-
-@dataclass
-class Guard:
-    name: str
-    status: str
-    detail: str = ""
-
-    def to_dict(self) -> dict[str, str]:
-        return {"name": self.name, "status": self.status, "detail": self.detail}
-
-
-@dataclass
-class Match:
-    """One concrete code location that satisfies a rule's shape."""
-
-    rule_id: str
-    node: Any
-    capture: dict[str, str] = field(default_factory=dict)
-    guards: list[Guard] = field(default_factory=list)
-    rewrite_hint: str = ""
-
-    @property
-    def guard_status(self) -> str:
-        statuses = {guard.status for guard in self.guards}
-        if FAILED in statuses:
-            return FAILED
-        if UNRESOLVED in statuses:
-            return UNRESOLVED
-        return "resolved"
-
-    @property
-    def confidence(self) -> str:
-        return "high" if self.guard_status == "resolved" else "medium"
-
-
-# ============================================================
-# MATCHERS (keyed by canonical OKEB rule id)
-# ============================================================
-
-def match_index_based_iteration(root: Any) -> list[Match]:
-    """C3.S1.R1 — ``for i in range(len(items)): ... items[i]``."""
-    matches: list[Match] = []
-    for node in _walk(root):
-        if node.type != "for_statement":
-            continue
-        target = _field(node, "left")
-        collection_node = _is_range_len(_field(node, "right"))
-        body = _field(node, "body")
-        if target is None or target.type != "identifier" or collection_node is None:
-            continue
-
-        index = _text(target)
-        collection = _text(collection_node)
-        other_uses: list[str] = []
-        for node_in_body in _walk(body):
-            if node_in_body.type != "identifier" or _text(node_in_body) != index:
-                continue
-            parent = node_in_body.parent
-            if (
-                parent is not None
-                and parent.type == "subscript"
-                and _same(_field(parent, "subscript"), node_in_body)
-                and _text(_field(parent, "value")) == collection
-            ):
-                continue
-            other_uses.append(_text(parent) if parent is not None else index)
-
-        guards = [
-            Guard(
-                "index_used_only_for_subscript",
-                PASSED if not other_uses else FAILED,
-                "" if not other_uses else f"index also used in: {other_uses[0]}",
-            )
-        ]
-        if other_uses:
-            continue
-
-        mutated = _collection_mutated(body, collection)
-        guards.append(
-            Guard(
-                "collection_not_mutated",
-                UNRESOLVED if mutated else PASSED,
-                "collection is mutated inside the loop" if mutated else "",
-            )
-        )
-        matches.append(
-            Match(
-                rule_id="C3.S1.R1",
-                node=node,
-                capture={
-                    "collection": collection,
-                    "index": index,
-                    "item": _singular(collection),
-                },
-                guards=guards,
-                rewrite_hint=(
-                    f"for {_singular(collection)} in {collection}: "
-                    f"and replace {collection}[{index}] with {_singular(collection)}"
-                ),
-            )
-        )
-    return matches
-
-
-def match_repeated_list_append(root: Any) -> list[Match]:
-    """C3.S1.R2 — a loop whose body only appends one expression to a list."""
-    matches: list[Match] = []
-    for node in _walk(root):
-        if node.type != "for_statement":
-            continue
-        body = _field(node, "body")
-        if body is None or not body.named_children:
-            continue
-
-        accumulators: set[str] = set()
-        expressions: list[str] = []
-        valid = True
-        for statement in body.named_children:
-            if statement.type != "expression_statement" or not statement.named_children:
-                valid = False
-                break
-            call = statement.named_children[0]
-            function = _field(call, "function") if call.type == "call" else None
-            if (
-                function is None
-                or function.type != "attribute"
-                or _text(_field(function, "attribute")) != "append"
-            ):
-                valid = False
-                break
-            arguments = _positional_args(call)
-            if len(arguments) != 1:
-                valid = False
-                break
-            accumulators.add(_text(_field(function, "object")))
-            expressions.append(_text(arguments[0]))
-
-        if not valid or len(accumulators) != 1:
-            continue
-        accumulator = next(iter(accumulators))
-
-        previous = _previous_sibling(node)
-        assignment = _single_assignment_name(previous)
-        initialised = (
-            assignment is not None
-            and assignment[0] == accumulator
-            and assignment[1].type in {"list", "list_comprehension"}
-        )
-        guards = [
-            Guard(
-                "accumulator_initialised_as_list",
-                PASSED if initialised else UNRESOLVED,
-                "" if initialised else "no local `x = []` initialisation found before the loop",
-            ),
-            Guard(
-                "body_is_only_appends",
-                PASSED,
-                "",
-            ),
-        ]
-        iterable = _field(node, "right")
-        target = _field(node, "left")
-        target_name = _text(target) if target is not None else "item"
-        matches.append(
-            Match(
-                rule_id="C3.S1.R2",
-                node=node,
-                capture={
-                    "accumulator": accumulator,
-                    "target": target_name,
-                    "iterable": _text(iterable) if iterable is not None else "",
-                    "append_expression": expressions[0] if expressions else "",
-                },
-                guards=guards,
-                rewrite_hint=(
-                    f"{accumulator} = [{expressions[0] if expressions else 'expr'} "
-                    f"for {target_name} in {_text(iterable) if iterable is not None else 'iterable'}]"
-                ),
-            )
-        )
-    return matches
-
-
-def match_dict_keys(root: Any) -> list[Match]:
-    """C3.S1.R3 — ``for k in d.keys()`` only needs ``for k in d``."""
-    matches: list[Match] = []
-    for node in _walk(root):
-        if node.type != "for_statement":
-            continue
-        iterable = _field(node, "right")
-        if iterable is None or iterable.type != "call":
-            continue
-        function = _field(iterable, "function")
-        if (
-            function is None
-            or function.type != "attribute"
-            or _text(_field(function, "attribute")) != "keys"
-            or _positional_args(iterable)
-        ):
-            continue
-        mapping = _text(_field(function, "object"))
-        body = _field(node, "body")
-        mutated = _collection_mutated(body, mapping)
-        matches.append(
-            Match(
-                rule_id="C3.S1.R3",
-                node=node,
-                capture={"mapping": mapping, "target": _text(_field(node, "left"))},
-                guards=[
-                    Guard(
-                        "only_keys_required",
-                        PASSED,
-                        "iteration target is bound to a key",
-                    ),
-                    Guard(
-                        "mapping_not_mutated",
-                        UNRESOLVED if mutated else PASSED,
-                        "mapping is mutated inside the loop" if mutated else "",
-                    ),
-                ],
-                rewrite_hint=f"for {_text(_field(node, 'left'))} in {mapping}:",
-            )
-        )
-    return matches
-
-
-def match_manual_reduction(root: Any) -> list[Match]:
-    """C3.S1.R4 — a loop that reimplements ``max()`` / ``min()``."""
-    matches: list[Match] = []
-    for node in _walk(root):
-        if node.type != "for_statement":
-            continue
-        body = _field(node, "body")
-        if body is None:
-            continue
-        conditionals = [
-            child for child in body.named_children if child.type == "if_statement"
-        ]
-        if len(conditionals) != 1:
-            continue
-        conditional = conditionals[0]
-        if _field(conditional, "alternative") is not None:
-            continue
-        condition = _field(conditional, "condition")
-        if condition is None or condition.type != "comparison_operator":
-            continue
-        operands, operators = _comparison_parts(condition)
-        if len(operands) != 2 or len(operators) != 1:
-            continue
-        operator = operators[0]
-        if operator not in {">", ">=", "<", "<="}:
-            continue
-
-        consequence = _field(conditional, "consequence")
-        if consequence is None or len(consequence.named_children) != 1:
-            continue
-        assignment = _single_assignment_name(consequence.named_children[0])
-        if assignment is None:
-            continue
-        accumulated, assigned_value = assignment
-
-        names = [_text(operand) for operand in operands]
-        if accumulated not in names:
-            continue
-        item = names[1 - names.index(accumulated)]
-        if _text(assigned_value) != item:
-            continue
-
-        previous = _previous_sibling(node)
-        initialisation = _single_assignment_name(previous)
-        if initialisation is None or initialisation[0] != accumulated:
-            continue
-
-        reducer = "max" if operator in {">", ">="} else "min"
-        collection = _reduction_source(
-            _field(node, "right"), item, _text(_field(node, "left"))
-        )
-        matches.append(
-            Match(
-                rule_id="C3.S1.R4",
-                node=node,
-                capture={
-                    "accumulator": accumulated,
-                    "initial_value": _text(initialisation[1]),
-                    "iterable": collection,
-                    "item": item,
-                },
-                guards=[
-                    Guard("single_branch", PASSED, ""),
-                    Guard("accumulator_initialised", PASSED, ""),
-                ],
-                rewrite_hint=f"{accumulated} = {reducer}({collection})",
-            )
-        )
-    return matches
-
-
-def match_boolean_scan(root: Any) -> list[Match]:
-    """C3.S5.R2 — a full scan that should short-circuit with ``any()``."""
-    matches: list[Match] = []
-    for node in _walk(root):
-        if node.type != "for_statement":
-            continue
-        body = _field(node, "body")
-        if body is None or len(body.named_children) != 1:
-            continue
-        conditional = body.named_children[0]
-        if conditional.type != "if_statement" or _field(conditional, "alternative") is not None:
-            continue
-        consequence = _field(conditional, "consequence")
-        if consequence is None or len(consequence.named_children) != 1:
-            continue
-        result = consequence.named_children[0]
-        if result.type != "return_statement" or not result.named_children:
-            continue
-        if result.named_children[0].type != "true":
-            continue
-
-        following = _next_sibling(node)
-        if following is None or following.type != "return_statement":
-            continue
-        if not following.named_children or following.named_children[0].type != "false":
-            continue
-
-        condition = _field(conditional, "condition")
-        iterable = _text(_field(node, "right"))
-        target = _text(_field(node, "left"))
-        predicate = _text(condition)
-        matches.append(
-            Match(
-                rule_id="C3.S5.R2",
-                node=node,
-                capture={
-                    "iterable": iterable,
-                    "predicate": predicate,
-                    "target": target,
-                },
-                guards=[
-                    Guard("returns_true_then_false", PASSED, ""),
-                    Guard(
-                        "predicate_side_effects",
-                        UNRESOLVED,
-                        "any() would stop calling the predicate after the first match",
-                    ),
-                ],
-                rewrite_hint=f"return any({predicate} for {target} in {iterable})",
-            )
-        )
-    return matches
-
-
-def match_empty_container_check(root: Any) -> list[Match]:
-    """C4.S8.R1 — ``len(items) == 0`` instead of ``not items``."""
-    matches: list[Match] = []
-    for node in _walk(root):
-        if node.type not in {"if_statement", "while_statement", "boolean_operator", "unary_operator"}:
-            continue
-        condition = _field(node, "condition") if node.type != "boolean_operator" else node
-        if condition is None:
-            continue
-        found = _is_empty_container_check(condition)
-        if not found:
-            continue
-        collection, operator = found
-        matches.append(
-            Match(
-                rule_id="C4.S8.R1",
-                node=node,
-                capture={"collection": collection, "operator": operator},
-                guards=[Guard("truthiness_means_emptiness", PASSED, "")],
-                rewrite_hint=f"{'not' if operator in {'==', '<'} else ''} {collection}".strip(),
-            )
-        )
-    return matches
-
-
-def match_string_concatenation(root: Any) -> list[Match]:
-    """C10.S4.R1 — repeated ``+=`` on a string inside a loop."""
-    matches: list[Match] = []
-    for loop in _walk(root):
-        if loop.type not in {"for_statement", "while_statement"}:
-            continue
-        body = _field(loop, "body")
-        if body is None:
-            continue
-        for node in _walk(body):
-            if node.type != "augmented_assignment":
-                continue
-            if not _same(_nearest_loop(node), loop):
-                continue  # reported once, for the loop that actually contains it
-            if _text(_field(node, "operator")) != "+=":
-                continue
-            left = _field(node, "left")
-            right = _field(node, "right")
-            if left is None or right is None or left.type != "identifier":
-                continue
-            if right.type not in {"string", "concatenated_string", "interpolation"}:
-                continue
-            accumulator = _text(left)
-            initialised_as_string = False
-            previous = _previous_sibling(loop)
-            assignment = _single_assignment_name(previous)
-            if assignment is not None and assignment[0] == accumulator:
-                initialised_as_string = assignment[1].type == "string"
-            matches.append(
-                Match(
-                    rule_id="C10.S4.R1",
-                    node=loop,
-                    capture={
-                        "accumulator": accumulator,
-                        "fragment": _text(right),
-                        "iterable": _text(_field(loop, "right"))
-                        if loop.type == "for_statement" else "",
-                    },
-                    guards=[
-                        Guard(
-                            "accumulator_is_string",
-                            PASSED if initialised_as_string else UNRESOLVED,
-                            "" if initialised_as_string else "string type inferred from the fragment only",
-                        )
-                    ],
-                    rewrite_hint=(
-                        f"collect fragments in a list and use ''.join(...) instead of {accumulator} += ..."
-                    ),
-                )
-            )
-    return matches
-
-
-def match_eager_sequence(root: Any) -> list[Match]:
-    """C6.S3.R1 — ``sum([x for x in ...])`` materialises a throwaway list."""
-    matches: list[Match] = []
-    for node in _walk(root):
-        if node.type != "call":
-            continue
-        name = _call_name(node)
-        if name not in REDUCERS:
-            continue
-        arguments = _positional_args(node)
-        if len(arguments) != 1 or arguments[0].type != "list_comprehension":
-            continue
-        comprehension = arguments[0]
-        body = _field(comprehension, "body")
-        clause = next(
-            (child for child in comprehension.named_children if child.type == "for_in_clause"),
-            None,
-        )
-        if body is None or clause is None:
-            continue
-        matches.append(
-            Match(
-                rule_id="C6.S3.R1",
-                node=node,
-                capture={
-                    "reducer": name,
-                    "expression": _text(body),
-                    "iterable": _text(_field(clause, "right")),
-                    "target": _text(_field(clause, "left")),
-                },
-                guards=[
-                    Guard("collection_consumed_once", PASSED, ""),
-                    Guard("no_index_needed", PASSED, ""),
-                ],
-                rewrite_hint=f"{name}({_text(body)} for {_text(_field(clause, 'left'))} in {_text(_field(clause, 'right'))})",
-            )
-        )
-    return matches
-
-
-MATCHERS: tuple[Callable[[Any], list[Match]], ...] = (
-    match_index_based_iteration,
-    match_repeated_list_append,
-    match_dict_keys,
-    match_manual_reduction,
-    match_boolean_scan,
-    match_empty_container_check,
-    match_string_concatenation,
-    match_eager_sequence,
-)
-
-# One loop can satisfy a general rule and a more specific one. Report only the
-# specific rule, otherwise the generator is asked to apply two conflicting
-# rewrites to the same statement (direct iteration *and* a comprehension).
-SPECIFICITY_OVERRIDES: dict[str, set[str]] = {
-    "C3.S1.R3": {"C3.S1.R2"},
-}
-
-IMPLEMENTED_RULE_IDS: tuple[str, ...] = (
-    "C3.S1.R1",
-    "C3.S1.R2",
-    "C3.S1.R3",
-    "C3.S1.R4",
-    "C3.S5.R2",
-    "C4.S8.R1",
-    "C10.S4.R1",
-    "C6.S3.R1",
-)
-
-
 def _singular(name: str) -> str:
-    """A safe placeholder item name for a rewrite hint (no linguistic claims)."""
     base = name.split(".")[-1]
     if base.endswith("ies"):
         return base[:-3] + "y"
@@ -753,47 +312,1337 @@ def _singular(name: str) -> str:
     return "item"
 
 
-# ============================================================
-# PUBLIC API
-# ============================================================
+def _node_index(root: Any) -> dict[tuple[int, int], Any]:
+    return {
+        (node.start_byte, node.end_byte): node
+        for node in _walk(root)
+    }
+
+
+def _node_at_span(nodes: Mapping[tuple[int, int], Any], node: SgNode) -> Any:
+    span = node.range()
+    return nodes.get((span.start.index, span.end.index))
+
+
+def _matched_texts(match: SgNode, meta_names: Iterable[str]) -> tuple[dict[str, str], dict[str, SgNode]]:
+    texts: dict[str, str] = {}
+    nodes: dict[str, SgNode] = {}
+    for name in meta_names:
+        captured = match.get_match(name)
+        if captured is not None:
+            texts[name] = captured.text()
+            nodes[name] = captured
+    return texts, nodes
+
+
+def _collection_mutated(body: Any, collection: str) -> bool:
+    escaped = re.escape(collection)
+    for node in _walk(body):
+        if node.type in {"assignment", "augmented_assignment", "update_expression"}:
+            left = _field(node, "left") or _field(node, "argument")
+            if left is not None and (
+                _text(left) == collection
+                or _text(left).startswith(f"{collection}[")
+            ):
+                return True
+        if node.type in {"call", "call_expression", "method_invocation"}:
+            if re.search(
+                rf"\b{escaped}\s*(?:\.|->)\s*(?:{'|'.join(MUTATORS)})\s*\(",
+                _text(node),
+            ):
+                return True
+    return False
+
+
+def _collection_contents_mutated(body: Any, collection: str) -> bool:
+    escaped = re.escape(collection)
+    for node in _walk(body):
+        if node.type in {"assignment", "augmented_assignment", "update_expression"}:
+            left = _field(node, "left") or _field(node, "argument")
+            if left is not None and _text(left).startswith(f"{collection}["):
+                return True
+        if node.type in {"call", "call_expression", "method_invocation"}:
+            if re.search(
+                rf"\b{escaped}\s*(?:\.|->)\s*(?:{'|'.join(MUTATORS)})\s*\(",
+                _text(node),
+            ):
+                return True
+    return False
+
+
+def _literal_list_before(
+    node: Any,
+    collection: str,
+    *,
+    minimum_size: int = 0,
+) -> bool:
+    parent = node.parent
+    if parent is None:
+        return False
+    siblings = list(parent.named_children)
+    index = next(
+        (i for i, sibling in enumerate(siblings) if _same(sibling, node)),
+        None,
+    )
+    if index is None:
+        return False
+
+    allowed = {"integer", "float", "string", "true", "false", "none"}
+    for assignment_index in range(index - 1, -1, -1):
+        statement = siblings[assignment_index]
+        assignment = _single_assignment_name(statement)
+        if assignment is None or assignment[0] != collection:
+            continue
+        value = assignment[1]
+        if (
+            value.type != "list"
+            or len(value.named_children) < minimum_size
+            or any(item.type not in allowed for item in value.named_children)
+        ):
+            return False
+        if any(
+            _collection_mutated(previous, collection)
+            for previous in siblings[assignment_index + 1:index]
+        ):
+            return False
+        return not _collection_mutated(_field(node, "body"), collection)
+    return False
+
+
+def _string_literal_contents(value: str) -> str:
+    text = value.strip()
+    text = re.sub(r"^[rRuUbBfF]+", "", text)
+    if text.startswith(("'''", '"""')) and len(text) >= 6:
+        return text[3:-3]
+    if text.startswith(("'", '"')) and len(text) >= 2:
+        return text[1:-1]
+    return text
+
+
+def _index_usage_guard(node: Any, index: str, collection: str) -> Guard:
+    body = _field(node, "body")
+    if body is None:
+        return Guard("index_used_only_for_subscript", FAILED, "loop body is missing")
+    for candidate in _walk(body):
+        if candidate.type not in {"identifier", "field_identifier", "property_identifier"}:
+            continue
+        if _text(candidate) != index:
+            continue
+        parent = candidate.parent
+        if parent is None:
+            continue
+        while parent is not None and parent != body:
+            if parent.type == "subscript" and _same(_field(parent, "subscript"), candidate):
+                if _text(_field(parent, "value")) == collection:
+                    break
+            if parent.type == "subscript_expression":
+                normalized = re.sub(r"\s+", "", _text(parent))
+                if normalized == f"{collection}[{index}]":
+                    break
+            parent = parent.parent
+        else:
+            detail = f"index also used in: {_text(candidate.parent)}"
+            return Guard("index_used_only_for_subscript", FAILED, detail)
+        if parent is not None:
+            continue
+    return Guard("index_used_only_for_subscript", PASSED)
+
+
+def _guard_result(
+    definition: Mapping[str, Any],
+    node: Any,
+    captures: Mapping[str, str],
+    capture_nodes: Mapping[str, SgNode],
+    tree_nodes: Mapping[tuple[int, int], Any],
+    context: dict[str, str],
+) -> tuple[Guard, dict[str, str]]:
+    name = str(definition.get("name", "guard"))
+    check = str(definition.get("check", "passed"))
+    detail = str(definition.get("detail", ""))
+
+    if check == "passed":
+        return Guard(name, PASSED, detail), context
+    if check == "unresolved":
+        return Guard(name, UNRESOLVED, detail), context
+    if check == "index_only_subscript":
+        return _index_usage_guard(
+            node, captures.get("index", ""), captures.get("collection", "")
+        ), context
+    if check == "collection_mutated":
+        variable = str(definition.get("variable", "collection"))
+        collection = captures.get(variable, "")
+        mutated = _collection_mutated(_field(node, "body"), collection)
+        mutation_detail = (
+            "mapping is mutated inside the loop"
+            if name == "mapping_not_mutated"
+            else "collection is mutated inside the loop"
+        )
+        return Guard(
+            name,
+            UNRESOLVED if mutated else PASSED,
+            mutation_detail if mutated else detail,
+        ), context
+    if check == "loop_bound_invariant":
+        variable = str(definition.get("variable", "collection"))
+        collection = captures.get(variable, "")
+        mutated = _collection_mutated(_field(node, "body"), collection)
+        return Guard(
+            name,
+            FAILED if mutated else UNRESOLVED,
+            "collection is directly mutated in the loop body"
+            if mutated
+            else "no direct mutation was found; aliases and calls may still change the collection",
+        ), context
+    if check == "inside_loop_unchanged_collection":
+        variable = str(definition.get("variable", "collection"))
+        collection = captures.get(variable, "")
+        loop = _nearest_loop(node)
+        if loop is None:
+            return Guard(name, FAILED, "the expression is not inside a loop"), context
+        mutated = _collection_mutated(_field(loop, "body"), collection)
+        return Guard(
+            name,
+            FAILED if mutated else UNRESOLVED,
+            "collection is directly mutated in the loop body"
+            if mutated
+            else "no direct mutation was found; aliases and calls may still change the collection",
+        ), context
+    if check == "adjacent_loop_same_collection":
+        loop_types = {
+            "for_statement", "for_range_loop", "for_in_statement",
+            "enhanced_for_statement",
+        }
+        iterable = _field(node, "right")
+        previous = _previous_sibling(node)
+        previous_iterable = _field(previous, "right")
+        adjacent_same_iterable = (
+            node.type in loop_types
+            and previous is not None
+            and previous.type in loop_types
+            and iterable is not None
+            and previous_iterable is not None
+            and iterable.type == "identifier"
+            and previous_iterable.type == "identifier"
+            and _text(iterable) == _text(previous_iterable)
+            and _text(iterable) == captures.get(str(definition.get("variable", "iterable")), "")
+        )
+        if not adjacent_same_iterable:
+            return Guard(
+                name,
+                FAILED,
+                "the immediately preceding loop does not iterate the same identifier",
+            ), context
+        collection = _text(iterable)
+        directly_mutated = any(
+            _collection_mutated(_field(loop, "body"), collection)
+            for loop in (previous, node)
+        )
+        return Guard(
+            name,
+            FAILED if directly_mutated else UNRESOLVED,
+            "one of the adjacent loops directly mutates the shared collection"
+            if directly_mutated
+            else "no direct collection mutation was found; loop dependencies and aliases still require review",
+        ), context
+    if check == "nested_join_without_early_exit":
+        loop_types = {
+            "for_statement", "for_range_loop", "for_in_statement",
+            "enhanced_for_statement",
+        }
+        body = _field(node, "body")
+        inner_loops = [] if body is None else [
+            candidate
+            for candidate in _walk(body)
+            if candidate is not body and candidate.type in loop_types
+        ]
+        has_early_exit = any(
+            candidate.type in {"break_statement", "continue_statement"}
+            for loop in inner_loops
+            for candidate in _walk(_field(loop, "body"))
+        )
+        return Guard(
+            name,
+            PASSED if inner_loops and not has_early_exit else FAILED,
+            "" if inner_loops and not has_early_exit else "nested matching loop is absent or exits before processing all matches",
+        ), context
+    if check == "inside_loop":
+        loop_types = {
+            "for_statement", "for_range_loop", "while_statement",
+            "for_in_statement", "enhanced_for_statement",
+        }
+        inside = node.type in loop_types or _nearest_loop(node) is not None
+        return Guard(
+            name,
+            PASSED if inside else FAILED,
+            "" if inside else "collection insertion or removal is not inside a loop",
+        ), context
+    if check == "repeated_type_check_in_loop":
+        object_name = captures.get(str(definition.get("object", "object")), "")
+        previous = _previous_sibling(node)
+        current_condition = _field(node, "condition")
+        previous_condition = _field(previous, "condition")
+        previous_body = _field(previous, "body") or _field(previous, "consequence")
+        if previous_body is None and previous is not None and len(previous.named_children) > 1:
+            previous_body = previous.named_children[1]
+        same_adjacent_check = (
+            _nearest_loop(node) is not None
+            and previous is not None
+            and previous.type == "if_statement"
+            and current_condition is not None
+            and previous_condition is not None
+            and _text(current_condition) == _text(previous_condition)
+            and _field(node, "alternative") is None
+            and _field(previous, "alternative") is None
+            and bool(object_name)
+            and previous_body is not None
+            and not _collection_mutated(previous_body, object_name)
+        )
+        return Guard(
+            name,
+            PASSED if same_adjacent_check else FAILED,
+            "" if same_adjacent_check else "the immediately preceding loop-body branch does not repeat this type check",
+        ), context
+    if check == "literal_list_membership_collection":
+        variable = str(definition.get("variable", "collection"))
+        collection = captures.get(variable, "")
+        valid = bool(collection) and _literal_list_before(
+            node,
+            collection,
+            minimum_size=int(definition.get("minimum_size", 0)),
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "membership target is not a sufficiently large, unchanged literal list",
+        ), context
+    if check == "no_loop_exit":
+        body = _field(node, "body")
+        exits = {"break_statement", "continue_statement", "return_statement", "throw_statement"}
+        found_exit = body is None or any(candidate.type in exits for candidate in _walk(body))
+        return Guard(
+            name,
+            FAILED if found_exit else PASSED,
+            "loop body contains an early exit" if found_exit else "",
+        ), context
+    if check == "global_collection_mutated":
+        global_name = captures.get(str(definition.get("variable", "global")), "")
+        function = _nearest_function(node)
+        mutated = bool(global_name) and function is not None and _collection_contents_mutated(
+            _field(function, "body"), global_name
+        )
+        return Guard(
+            name,
+            PASSED if mutated else FAILED,
+            "" if mutated else "the declared global is not directly mutated in its function",
+        ), context
+    if check == "resource_not_explicitly_closed":
+        handle = captures.get(str(definition.get("variable", "handle")), "")
+        body = _field(node, "body")
+        closed = bool(handle) and body is not None and any(
+            candidate.type in {"call", "call_expression", "method_invocation"}
+            and re.search(rf"\b{re.escape(handle)}\s*(?:\.|->)\s*close\s*\(", _text(candidate))
+            for candidate in _walk(body)
+        )
+        return Guard(
+            name,
+            FAILED if closed else UNRESOLVED,
+            "an explicit close call is present in the loop"
+            if closed
+            else "no explicit close call is present; ownership and cleanup outside the loop are unknown",
+        ), context
+    if check == "assigned_file_not_closed":
+        statement = node.parent.parent if node.parent is not None else None
+        assignment = _single_assignment_name(statement)
+        handle = None if assignment is None else assignment[0]
+        function = _nearest_function(node)
+        body = None if function is None else _field(function, "body")
+        ancestor = node.parent
+        in_context_manager = False
+        while ancestor is not None and ancestor is not function:
+            in_context_manager = in_context_manager or ancestor.type == "with_statement"
+            ancestor = ancestor.parent
+        closed = (
+            handle is not None
+            and body is not None
+            and any(
+                candidate.type in {"call", "call_expression", "method_invocation"}
+                and re.search(rf"\b{re.escape(handle)}\s*\.\s*close\s*\(", _text(candidate))
+                for candidate in _walk(body)
+            )
+        )
+        used = (
+            handle is not None
+            and body is not None
+            and any(
+                candidate.type in {"call", "call_expression", "method_invocation"}
+                and re.search(
+                    rf"\b{re.escape(handle)}\s*\.\s*(?:read|readline|readlines|write|writelines|seek)\s*\(",
+                    _text(candidate),
+                )
+                for candidate in _walk(body)
+            )
+        )
+        transferred = (
+            handle is not None
+            and body is not None
+            and any(
+                candidate.type == "return_statement"
+                and _text(candidate).strip() == f"return {handle}"
+                for candidate in _walk(body)
+            )
+        )
+        valid = (
+            node.type == "call"
+            and handle is not None
+            and function is not None
+            and not in_context_manager
+            and not closed
+            and used
+            and not transferred
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "only a locally assigned, used file handle with no explicit close or direct ownership transfer is matched",
+        ), context
+    if check == "empty_input_check_follows_json_parse":
+        following = _next_sibling(node)
+        input_value = captures.get(str(definition.get("variable", "input")), "")
+        condition = _field(following, "condition")
+        operand = (
+            condition.named_children[0]
+            if condition is not None
+            and condition.type == "not_operator"
+            and condition.named_children
+            else None
+        )
+        found = (
+            following is not None
+            and following.type == "if_statement"
+            and operand is not None
+            and _text(operand) == input_value
+        )
+        return Guard(
+            name,
+            PASSED if found else FAILED,
+            "" if found else "the immediately following statement is not an empty-input check for the parsed value",
+        ), context
+    if check == "sql_keyword":
+        variable = str(definition.get("variable", "sql"))
+        keyword = str(definition.get("value", ""))
+        sql = _string_literal_contents(captures.get(variable, ""))
+        found = bool(re.match(rf"\s*{re.escape(keyword)}\b", sql, re.IGNORECASE))
+        return Guard(
+            name,
+            PASSED if found else FAILED,
+            "" if found else f"SQL literal does not begin with {keyword}",
+        ), context
+    if check == "sql_cartesian_source":
+        variable = str(definition.get("variable", "sql"))
+        sql = _string_literal_contents(captures.get(variable, ""))
+        found = bool(
+            re.search(
+                r"\bfrom\s+[\w\"`.\[\]]+\s*,\s*[\w\"`.\[\]]+\b",
+                sql,
+                re.IGNORECASE,
+            )
+        )
+        return Guard(
+            name,
+            PASSED if found else FAILED,
+            "" if found else "SQL literal has no comma-separated table list in FROM",
+        ), context
+    if check == "previous_if_disjoint_case":
+        previous = _previous_sibling(node)
+        current_condition = _field(node, "condition")
+        previous_condition = _field(previous, "condition")
+        current_parts = _comparison_parts(current_condition) if current_condition is not None else ([], [])
+        previous_parts = _comparison_parts(previous_condition) if previous_condition is not None else ([], [])
+        case_types = {"integer", "float", "string", "true", "false", "none"}
+        distinct_cases = False
+        if (
+            previous is not None
+            and previous.type == "if_statement"
+            and _field(previous, "alternative") is None
+            and current_parts[1] == ["=="]
+            and previous_parts[1] == ["=="]
+            and len(current_parts[0]) == 2
+            and len(previous_parts[0]) == 2
+        ):
+            current_object, current_case = current_parts[0]
+            previous_object, previous_case = previous_parts[0]
+            if (
+                _text(current_object) == captures.get("object")
+                and _text(previous_object) == captures.get("object")
+                and current_case.type in case_types
+                and previous_case.type == current_case.type
+            ):
+                try:
+                    current_value = ast.literal_eval(_text(current_case))
+                    previous_value = ast.literal_eval(_text(previous_case))
+                except (SyntaxError, ValueError):
+                    distinct_cases = False
+                else:
+                    distinct_cases = type(current_value) is type(previous_value) and current_value != previous_value
+        return Guard(
+            name,
+            PASSED if distinct_cases else FAILED,
+            "" if distinct_cases else "the preceding sibling is not a disjoint equality case on the same identifier",
+        ), context
+    if check == "sum_loop_reduction":
+        accumulator = captures.get(str(definition.get("accumulator", "accumulator")), "")
+        item = captures.get(str(definition.get("item", "item")), "")
+        body = _field(node, "body")
+        statements = [] if body is None else list(body.named_children)
+        expression = (
+            statements[0].named_children[0]
+            if len(statements) == 1
+            and statements[0].type == "expression_statement"
+            and statements[0].named_children
+            else None
+        )
+        previous = _single_assignment_name(_previous_sibling(node))
+        initial_value = None if previous is None else previous[1]
+        initialized_to_zero = False
+        if initial_value is not None and initial_value.type in {"integer", "float"}:
+            try:
+                initialized_to_zero = ast.literal_eval(_text(initial_value)) == 0
+            except (SyntaxError, ValueError):
+                initialized_to_zero = False
+        valid = (
+            node.type == "for_statement"
+            and len(statements) == 1
+            and expression is not None
+            and expression.type == "augmented_assignment"
+            and _text(_field(expression, "left")) == accumulator
+            and _text(_field(expression, "right")) == item
+            and previous is not None
+            and previous[0] == accumulator
+            and initialized_to_zero
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "loop must add each item once into a zero-initialized accumulator and do no other work",
+        ), context
+    if check == "body_only_appends":
+        body = _field(node, "body")
+        if body is None or not body.named_children:
+            return Guard(name, FAILED, "loop body is not an append-only body"), context
+        accumulators: set[str] = set()
+        expressions: list[str] = []
+        for statement in body.named_children:
+            if statement.type != "expression_statement" or not statement.named_children:
+                return Guard(name, FAILED, "loop body is not an append-only body"), context
+            call = statement.named_children[0]
+            function = _field(call, "function") if call.type == "call" else None
+            if (
+                function is None
+                or function.type != "attribute"
+                or _text(_field(function, "attribute")) != "append"
+            ):
+                return Guard(name, FAILED, "loop body is not an append-only body"), context
+            arguments = _positional_args(call)
+            if len(arguments) != 1:
+                return Guard(name, FAILED, "append must have one positional argument"), context
+            accumulators.add(_text(_field(function, "object")))
+            expressions.append(_text(arguments[0]))
+        if len(accumulators) != 1:
+            return Guard(name, FAILED, "append calls use different accumulators"), context
+        context["append_accumulator"] = next(iter(accumulators))
+        context["append_expression"] = expressions[0]
+        return Guard(name, PASSED), context
+    if check in {"previous_list_assignment", "previous_assignment", "previous_string_assignment"}:
+        variable_key = str(definition.get("variable", "accumulator"))
+        expected = captures.get(variable_key, "")
+        assignment = _single_assignment_name(_previous_sibling(node))
+        found = assignment is not None and assignment[0] == expected
+        if found and assignment is not None:
+            value = assignment[1]
+            context["previous_assignment_value"] = _text(value)
+        if check == "previous_list_assignment":
+            initialized = found and assignment is not None and assignment[1].type in {
+                "list", "list_comprehension", "array",
+            }
+            return Guard(
+                name,
+                PASSED if initialized else UNRESOLVED,
+                "" if initialized else "no local `x = []` initialisation found before the loop",
+            ), context
+        if check == "previous_string_assignment":
+            initialized = found and assignment is not None and assignment[1].type in {
+                "string", "string_literal", "template_string",
+            }
+            return Guard(
+                name,
+                PASSED if initialized else UNRESOLVED,
+                "" if initialized else "string type inferred from the fragment only",
+            ), context
+        return Guard(
+            name,
+            PASSED if found else FAILED,
+            "" if found else "accumulator is not initialized before the loop",
+        ), context
+    if check == "following_false":
+        following = _next_sibling(node)
+        is_false = (
+            following is not None
+            and following.type == "return_statement"
+            and bool(following.named_children)
+            and following.named_children[0].type == "false"
+        )
+        return Guard(
+            name,
+            PASSED if is_false else FAILED,
+            "" if is_false else "loop is not followed by `return False`",
+        ), context
+    if check == "single_branch_reduction":
+        body = _field(node, "body")
+        conditionals = (
+            [child for child in body.named_children if child.type == "if_statement"]
+            if body is not None
+            else []
+        )
+        if (
+            body is None
+            or len(body.named_children) != 1
+            or len(conditionals) != 1
+            or _field(conditionals[0], "alternative") is not None
+        ):
+            return Guard(name, FAILED, "loop must contain one if branch and no else"), context
+        conditional = conditionals[0]
+        condition = _field(conditional, "condition")
+        if condition is None:
+            return Guard(name, FAILED, "conditional has no comparison"), context
+        operands, operators = _comparison_parts(condition)
+        accumulator = captures.get("accumulator", "")
+        item = captures.get("item", "")
+        if (
+            len(operands) != 2
+            or len(operators) != 1
+            or accumulator not in {_text(operand) for operand in operands}
+            or item not in {_text(operand) for operand in operands}
+        ):
+            return Guard(name, FAILED, "comparison does not match the captured accumulator and item"), context
+        operator = operators[0]
+        expected_reducer = "max" if operator in {">", ">="} else "min"
+        consequence = _field(conditional, "consequence")
+        assignment = (
+            _single_assignment_name(consequence.named_children[0])
+            if consequence is not None and len(consequence.named_children) == 1
+            else None
+        )
+        if (
+            expected_reducer != definition.get("reducer")
+            or assignment is None
+            or assignment[0] != accumulator
+            or _text(assignment[1]) != item
+        ):
+            return Guard(name, FAILED, "branch is not a single max/min accumulator update"), context
+        return Guard(name, PASSED), context
+    if check == "string_fragment":
+        meta = str(definition.get("meta", "FRAGMENT"))
+        captured = capture_nodes.get(meta)
+        if captured is None:
+            raise ValueError(f"Guard {name!r} requires missing metavariable {meta!r}")
+        syntax_node = _node_at_span(tree_nodes, captured) if captured is not None else None
+        if syntax_node is None:
+            span = captured.range()
+            raise ValueError(
+                f"No Tree-sitter node matches metavariable {meta!r} at "
+                f"bytes {span.start.index}:{span.end.index}"
+            )
+        string_types = {
+            "python": {"string", "concatenated_string", "interpolation"},
+            "cpp": {"string_literal"},
+            "javascript": {"string", "template_string"},
+        }
+        ok = syntax_node is not None and syntax_node.type in string_types.get(
+            str(definition.get("language", "")), set()
+        )
+        return Guard(name, PASSED if ok else FAILED, "" if ok else "right side is not a string literal"), context
+    if check == "required_capture":
+        variable = str(definition.get("variable", ""))
+        found = bool(captures.get(variable))
+        return Guard(name, PASSED if found else FAILED, "" if found else f"{variable} capture is missing"), context
+    if check == "capture_equals":
+        variable = str(definition.get("variable", ""))
+        expected = str(definition.get("value", ""))
+        found = captures.get(variable) == expected
+        return Guard(
+            name,
+            PASSED if found else FAILED,
+            "" if found else f"{variable} does not equal the required value",
+        ), context
+    if check == "capture_values_differ":
+        first = captures.get(str(definition.get("first", "")))
+        second = captures.get(str(definition.get("second", "")))
+        different = first is not None and second is not None and first != second
+        return Guard(
+            name,
+            PASSED if different else FAILED,
+            "" if different else "captured values are identical or missing",
+        ), context
+    if check == "capture_is_identifier":
+        meta = str(definition.get("meta", ""))
+        captured = capture_nodes.get(meta)
+        syntax_node = _node_at_span(tree_nodes, captured) if captured is not None else None
+        valid = syntax_node is not None and syntax_node.type == "identifier"
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "capture is not a simple identifier",
+        ), context
+    if check == "instance_state_not_accessed":
+        function_name = _field(node, "name")
+        parameters = _field(node, "parameters")
+        body = _field(node, "body")
+        parameter_nodes = [] if parameters is None else list(parameters.named_children)
+        ancestors: list[Any] = []
+        parent = node.parent
+        while parent is not None:
+            ancestors.append(parent)
+            parent = parent.parent
+        in_class = any(candidate.type == "class_definition" for candidate in ancestors)
+        has_decorator = any(candidate.type == "decorated_definition" for candidate in ancestors)
+        first_parameter_is_self = (
+            bool(parameter_nodes)
+            and parameter_nodes[0].type == "identifier"
+            and _text(parameter_nodes[0]) == "self"
+        )
+        uses_self = body is None or any(
+            candidate.type == "identifier" and _text(candidate) == "self"
+            for candidate in _walk(body)
+        )
+        independent = (
+            node.type == "function_definition"
+            and function_name is not None
+            and in_class
+            and not has_decorator
+            and first_parameter_is_self
+            and not uses_self
+        )
+        return Guard(
+            name,
+            PASSED if independent else FAILED,
+            "" if independent else "method must be undecorated, declared in a class, accept self first, and not reference self in its body",
+        ), context
+    if check == "simple_data_container_class":
+        class_body = _field(node, "body")
+        statements = [] if class_body is None else list(class_body.named_children)
+        if statements and statements[0].type == "expression_statement" and statements[0].named_children:
+            if statements[0].named_children[0].type == "string":
+                statements = statements[1:]
+        initializers = [
+            statement
+            for statement in statements
+            if statement.type == "function_definition"
+            and _text(_field(statement, "name")) == "__init__"
+        ]
+        initializer_body = _field(initializers[0], "body") if len(initializers) == 1 else None
+        parameters = _field(initializers[0], "parameters") if len(initializers) == 1 else None
+        parameter_names = set() if parameters is None else {
+            _text(candidate)
+            for candidate in parameters.named_children
+            if candidate.type == "identifier"
+        }
+        assignments = [] if initializer_body is None else list(initializer_body.named_children)
+        simple_fields: set[str] = set()
+        for statement in assignments:
+            expression = (
+                statement.named_children[0]
+                if statement.type == "expression_statement" and statement.named_children
+                else None
+            )
+            left = _field(expression, "left")
+            right = _field(expression, "right")
+            object_node = _field(left, "object")
+            attribute_node = _field(left, "attribute")
+            if (
+                expression is None
+                or expression.type != "assignment"
+                or left is None
+                or left.type != "attribute"
+                or object_node is None
+                or _text(object_node) != "self"
+                or attribute_node is None
+                or right is None
+                or right.type != "identifier"
+                or _text(right) not in parameter_names
+            ):
+                simple_fields.clear()
+                break
+            simple_fields.add(_text(attribute_node))
+        decorated = False
+        parent = node.parent
+        while parent is not None:
+            decorated = decorated or parent.type == "decorated_definition"
+            parent = parent.parent
+        valid = (
+            node.type == "class_definition"
+            and len(node.named_children) == 2
+            and len(statements) == 1
+            and len(initializers) == 1
+            and len(assignments) in range(2, 5)
+            and len(simple_fields) == len(assignments)
+            and not decorated
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "class must contain only an undecorated initializer that assigns two to four simple fields from parameters",
+        ), context
+    if check == "linear_sequence_recursion":
+        function = _nearest_function(node)
+        function_name = _field(function, "name")
+        parameters = _field(function, "parameters")
+        body = _field(function, "body")
+        collection = captures.get(str(definition.get("collection", "collection")), "")
+        function_value = captures.get(str(definition.get("function", "function")), "")
+        parameter_names = set() if parameters is None else {
+            _text(candidate)
+            for candidate in parameters.named_children
+            if candidate.type == "identifier"
+        }
+        return_node = node.parent
+        while return_node is not None and return_node is not function:
+            if return_node.type == "return_statement":
+                break
+            return_node = return_node.parent
+        preceding = (
+            []
+            if body is None or return_node is None or return_node is function
+            else [
+                sibling
+                for sibling in _siblings(return_node)
+                if sibling.start_byte < return_node.start_byte
+            ]
+        )
+        has_empty_base_case = any(
+            statement.type == "if_statement"
+            and (condition := _field(statement, "condition")) is not None
+            and condition.type == "not_operator"
+            and condition.named_children
+            and condition.named_children[0].type == "identifier"
+            and _text(condition.named_children[0]) == collection
+            and len(statement.named_children) > 1
+            and any(
+                candidate.type == "return_statement"
+                for candidate in _walk(statement.named_children[1])
+            )
+            for statement in preceding
+        )
+        valid = (
+            node.type == "call"
+            and function is not None
+            and function_name is not None
+            and _text(function_name) == function_value
+            and function_value == _text(_field(node, "function"))
+            and collection in parameter_names
+            and len(_positional_args(node)) == 1
+            and has_empty_base_case
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "recursive call must process a one-element sequence slice in its own function after an empty-input base case",
+        ), context
+    if check == "recursive_overlapping_subproblems":
+        function = _nearest_function(node)
+        function_name = _field(function, "name")
+        parameters = _field(function, "parameters")
+        parameter = captures.get(str(definition.get("parameter", "parameter")), "")
+        function_value = captures.get(str(definition.get("function", "function")), "")
+        parameter_names = set() if parameters is None else {
+            _text(candidate)
+            for candidate in parameters.named_children
+            if candidate.type == "identifier"
+        }
+        valid = (
+            node.type == "return_statement"
+            and function_name is not None
+            and _text(function_name) == function_value
+            and parameter in parameter_names
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "overlapping recursive calls must occur in the same function and use its parameter",
+        ), context
+    if check == "literal_captures_differ":
+        literal_types = {
+            "integer", "float", "number", "number_literal", "string",
+            "string_literal", "character_literal", "true", "false", "none",
+        }
+        metas = (str(definition.get("first", "")), str(definition.get("second", "")))
+        nodes = [
+            _node_at_span(tree_nodes, capture_nodes[meta])
+            for meta in metas
+            if meta in capture_nodes
+        ]
+        different_literals = (
+            len(nodes) == 2
+            and all(node.type in literal_types for node in nodes)
+            and _text(nodes[0]) != _text(nodes[1])
+        )
+        return Guard(
+            name,
+            PASSED if different_literals else FAILED,
+            "" if different_literals else "cases must be distinct literal values",
+        ), context
+    if check == "pure_literal_arithmetic":
+        literal_types = {
+            "python": {"integer", "float"},
+            "cpp": {"number_literal"},
+            "javascript": {"number"},
+        }.get(str(definition.get("language", "")), set())
+        left = capture_nodes.get(str(definition.get("left", "LEFT")))
+        right = capture_nodes.get(str(definition.get("right", "RIGHT")))
+        left_node = _node_at_span(tree_nodes, left) if left is not None else None
+        right_node = _node_at_span(tree_nodes, right) if right is not None else None
+        expression_types = {
+            "python": {"binary_operator"},
+            "cpp": {"binary_expression"},
+            "javascript": {"binary_expression"},
+        }.get(str(definition.get("language", "")), set())
+        safe = (
+            node.type == "expression_statement"
+            and len(node.named_children) == 1
+            and node.named_children[0].type in expression_types
+            and left_node is not None
+            and right_node is not None
+            and left_node.type in literal_types
+            and right_node.type in literal_types
+        )
+        return Guard(
+            name,
+            PASSED if safe else FAILED,
+            "" if safe else "only discarded arithmetic over numeric literals is proven side-effect-free",
+        ), context
+    if check == "mutable_default_is_mutated":
+        parameter = captures.get(str(definition.get("variable", "parameter")), "")
+        mutated = bool(parameter) and _collection_contents_mutated(
+            _field(node, "body"), parameter
+        )
+        return Guard(
+            name,
+            PASSED if mutated else FAILED,
+            "" if mutated else "the mutable default is not directly mutated in this function",
+        ), context
+    if check == "inside_async_function":
+        asynchronous = _inside_async_function(node)
+        return Guard(
+            name,
+            PASSED if asynchronous else FAILED,
+            "" if asynchronous else "the blocking operation is not inside an async function",
+        ), context
+    if check == "simple_conditions":
+        simple_types = {"identifier", "true", "false", "integer"}
+        metas = definition.get("metas") or ()
+        simple = all(
+            (captured := capture_nodes.get(str(meta))) is not None
+            and (syntax_node := _node_at_span(tree_nodes, captured)) is not None
+            and syntax_node.type in simple_types
+            for meta in metas
+        )
+        return Guard(
+            name,
+            PASSED if simple else FAILED,
+            "" if simple else "branch conditions must be side-effect-free names or literals",
+        ), context
+    if check == "after_terminator":
+        statement_types = {
+            "python": {"expression_statement", "if_statement", "for_statement", "while_statement", "return_statement", "raise_statement"},
+            "cpp": {"declaration", "expression_statement", "if_statement", "for_statement", "while_statement", "return_statement", "throw_statement"},
+            "javascript": {"lexical_declaration", "variable_declaration", "expression_statement", "if_statement", "for_statement", "while_statement", "return_statement", "throw_statement"},
+        }.get(str(definition.get("language", "")), set())
+        terminators = {
+            "return_statement", "raise_statement", "throw_statement",
+            "break_statement", "continue_statement",
+        }
+        parent = node.parent
+        previous = _previous_sibling(node)
+        sibling_nodes = [] if parent is None else list(parent.named_children)
+        index = next(
+            (i for i, sibling in enumerate(sibling_nodes) if _same(sibling, node)),
+            None,
+        )
+        unreachable = (
+            node.type in statement_types
+            and parent is not None
+            and parent.type in {"block", "compound_statement", "statement_block"}
+            and index is not None
+            and any(sibling.type in terminators for sibling in sibling_nodes[:index])
+            and previous is not None
+        )
+        return Guard(
+            name,
+            PASSED if unreachable else FAILED,
+            "" if unreachable else "no unconditional return, throw, break, or continue precedes this statement in the same block",
+        ), context
+    if check == "discarded_literal_transform":
+        meta = str(definition.get("meta", "STRING"))
+        captured = capture_nodes.get(meta)
+        syntax_node = _node_at_span(tree_nodes, captured) if captured is not None else None
+        literal_types = {
+            "python": {"string"},
+            "javascript": {"string"},
+        }.get(str(definition.get("language", "")), set())
+        discarded = (
+            node.type == "expression_statement"
+            and len(node.named_children) == 1
+            and syntax_node is not None
+            and syntax_node.type in literal_types
+        )
+        return Guard(
+            name,
+            PASSED if discarded else FAILED,
+            "" if discarded else "only a discarded transformation of a string literal is proven side-effect-free",
+        ), context
+    if check == "float_literal_comparison":
+        float_types = {
+            "python": {"float"},
+            "cpp": {"number_literal"},
+            "javascript": {"number"},
+        }.get(str(definition.get("language", "")), set())
+        found = False
+        for meta in ("LEFT", "RIGHT"):
+            captured = capture_nodes.get(meta)
+            syntax_node = _node_at_span(tree_nodes, captured) if captured is not None else None
+            if syntax_node is not None and syntax_node.type in float_types:
+                literal = _text(syntax_node)
+                if "." in literal or "e" in literal.lower():
+                    found = True
+                    break
+        return Guard(
+            name,
+            PASSED if found else FAILED,
+            "" if found else "comparison has no floating-point literal operand",
+        ), context
+    if check == "immediately_overwritten_literal":
+        current = _single_assignment_name(node)
+        previous = _single_assignment_name(_previous_sibling(node))
+        variable = captures.get(str(definition.get("variable", "name")), "")
+        literal_types = {"integer", "float", "string", "true", "false", "none"}
+        if current is None or previous is None or previous[0] != variable:
+            return Guard(name, FAILED, "the immediately preceding statement does not assign the same local"), context
+        previous_value = previous[1]
+        current_assignment = node.named_children[0] if node.named_children else None
+        current_value = _field(current_assignment, "right")
+        reads_previous_value = current_value is not None and any(
+            candidate.type == "identifier" and _text(candidate) == variable
+            for candidate in _walk(current_value)
+        )
+        overwritten = previous_value.type in literal_types and not reads_previous_value
+        return Guard(
+            name,
+            PASSED if overwritten else FAILED,
+            "" if overwritten else "only an adjacent, side-effect-free literal assignment with no intervening read is proven overwritten",
+        ), context
+    if check == "initial_value_overwritten_after_gap":
+        current = _single_assignment_name(node)
+        variable = captures.get(str(definition.get("variable", "name")), "")
+        siblings = _siblings(node)
+        index = next(
+            (position for position, sibling in enumerate(siblings) if _same(sibling, node)),
+            None,
+        )
+        following_assignment = None
+        gap_has_read = False
+        if index is not None:
+            for offset, sibling in enumerate(siblings[index + 1 :], start=1):
+                assignment = _single_assignment_name(sibling)
+                if assignment is not None and assignment[0] == variable:
+                    following_assignment = assignment
+                    gap_has_read = offset < 2
+                    break
+                if any(
+                    candidate.type == "identifier" and _text(candidate) == variable
+                    for candidate in _walk(sibling)
+                ):
+                    gap_has_read = True
+                    break
+        literal_types = {"integer", "float", "string", "true", "false", "none"}
+        overwritten = (
+            current is not None
+            and current[0] == variable
+            and following_assignment is not None
+            and current[1].type in literal_types
+            and index is not None
+            and not gap_has_read
+            and not any(
+                candidate.type == "identifier" and _text(candidate) == variable
+                for candidate in _walk(following_assignment[1])
+            )
+        )
+        return Guard(
+            name,
+            PASSED if overwritten else FAILED,
+            "" if overwritten else "only an unused literal initialization separated from its next overwrite by statements is matched",
+        ), context
+    if check == "single_use_transformed_temporary":
+        variable = str(definition.get("variable", "name"))
+        name_value = captures.get(variable, "")
+        previous = _single_assignment_name(_previous_sibling(node))
+        transformed_types = {"binary_operator", "call", "subscript", "attribute"}
+        valid = (
+            node.type == "return_statement"
+            and previous is not None
+            and previous[0] == name_value
+            and previous[1].type in transformed_types
+            and not any(
+                candidate.type == "identifier" and _text(candidate) == name_value
+                for candidate in _walk(previous[1])
+            )
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "return must immediately follow a non-pass-through assignment to the same local",
+        ), context
+    if check == "discarded_literal_collection":
+        allowed_types = {"integer", "float", "number", "string", "true", "false", "none"}
+        collection_types = {
+            "python": {"list"},
+            "javascript": {"array"},
+        }.get(str(definition.get("language", "")), set())
+        collection = (
+            node.named_children[0]
+            if node.type == "expression_statement"
+            and len(node.named_children) == 1
+            and node.named_children[0].type in collection_types
+            else None
+        )
+        discarded = (
+            collection is not None
+            and collection.type in collection_types
+            and all(child.type in allowed_types for child in collection.named_children)
+        )
+        return Guard(
+            name,
+            PASSED if discarded else FAILED,
+            "" if discarded else "only a discarded collection of side-effect-free literals is matched",
+        ), context
+    if check == "empty_container_condition":
+        condition = _field(node, "condition")
+        found = _is_empty_container_check(condition)
+        if found is None:
+            return Guard(name, FAILED, "condition is not a supported len() emptiness check"), context
+        collection, operator = found
+        context["collection"] = collection
+        context["operator"] = operator
+        context["rewrite_hint"] = (
+            f"{'not' if operator in {'==', '<'} else ''} {collection}".strip()
+        )
+        return Guard(name, PASSED), context
+    raise ValueError(f"Unknown guard check {check!r} for {name!r}")
+
+
+def _evaluate_guards(
+    pattern: RulePattern,
+    node: Any,
+    captures: dict[str, str],
+    capture_nodes: Mapping[str, SgNode],
+    tree_nodes: Mapping[tuple[int, int], Any],
+) -> tuple[list[Guard], dict[str, str], bool]:
+    context: dict[str, str] = {}
+    if node.type in {"for_statement", "for_range_loop", "for_in_statement"}:
+        iterable = _field(node, "right")
+        if iterable is not None:
+            context["loop_iterable"] = _text(iterable)
+    guards: list[Guard] = []
+
+    for definition in pattern.requires:
+        required, context = _guard_result(
+            {**definition, "name": "required", "language": pattern.language},
+            node,
+            captures,
+            capture_nodes,
+            tree_nodes,
+            context,
+        )
+        if required.status != PASSED:
+            return [], context, False
+
+    for definition in pattern.guards:
+        guard, context = _guard_result(
+            {**definition, "language": pattern.language},
+            node,
+            captures,
+            capture_nodes,
+            tree_nodes,
+            context,
+        )
+        if guard.status == FAILED and definition.get("reject", False):
+            return [], context, False
+        guards.append(guard)
+        for key, value in pattern.captures.items():
+            if isinstance(value, dict) and value.get("context") in context:
+                captures[key] = context[str(value["context"])]
+    return guards, context, True
+
+
+def _extract_capture(
+    definition: Any,
+    meta: Mapping[str, str],
+    context: Mapping[str, str],
+    captures: Mapping[str, str],
+) -> str:
+    if isinstance(definition, str):
+        return meta.get(definition, "")
+    if not isinstance(definition, dict):
+        raise ValueError(f"Invalid capture declaration: {definition!r}")
+    if "meta" in definition:
+        name = str(definition["meta"])
+        if name not in meta:
+            raise ValueError(f"Pattern did not capture required metavariable {name!r}")
+        return meta[name]
+    if "value" in definition:
+        return str(definition["value"])
+    if "context" in definition:
+        name = str(definition["context"])
+        if name not in context:
+            raise ValueError(f"Rule did not provide required capture context {name!r}")
+        return context[name]
+    if definition.get("transform") == "singular":
+        return _singular(captures.get(str(definition.get("from", "")), ""))
+    raise ValueError(f"Unsupported capture declaration: {definition!r}")
+
+
+def _resolve_location(node: Any, location: str) -> Any:
+    if location == "match":
+        return node
+    if location == "nearest_loop":
+        return _nearest_loop(node)
+    if location == "expression_statement":
+        parent = node.parent
+        return parent if parent is not None and parent.type == "expression_statement" else None
+    if location == "statement":
+        if node.parent is not None and node.parent.type == "expression_statement":
+            return node.parent
+        return node
+    raise ValueError(f"Unsupported rule location {location!r}")
+
+
+def _format_hint(
+    template: Any,
+    captures: Mapping[str, str],
+    context: Mapping[str, str],
+) -> str:
+    if isinstance(template, dict) and "context" in template:
+        return context.get(str(template["context"]), "")
+
+    class MissingCapture(dict):
+        def __missing__(self, key: str) -> str:
+            raise ValueError(f"Rewrite hint references missing capture {key!r}")
+
+    return template.format_map(MissingCapture(captures))
+
+
+def _run_pattern(
+    source_root: SgRoot,
+    tree_nodes: Mapping[tuple[int, int], Any],
+    pattern: RulePattern,
+) -> list[Match]:
+    output: list[Match] = []
+    root = source_root.root()
+    for matched in root.find_all(pattern=pattern.pattern):
+        syntax_node = _node_at_span(tree_nodes, matched)
+        if syntax_node is None:
+            span = matched.range()
+            raise ValueError(
+                f"No Tree-sitter node matches ast-grep result at "
+                f"bytes {span.start.index}:{span.end.index}"
+            )
+        location = _resolve_location(syntax_node, pattern.location)
+        if location is None:
+            continue
+
+        meta_names = {
+            str(value["meta"])
+            for value in pattern.captures.values()
+            if isinstance(value, dict) and "meta" in value
+        }
+        for guard in (*pattern.guards, *pattern.requires):
+            if guard.get("meta"):
+                meta_names.add(str(guard["meta"]))
+        meta_text, meta_nodes = _matched_texts(matched, meta_names)
+
+        captures = {
+            key: _extract_capture(value, meta_text, {}, {})
+            for key, value in pattern.captures.items()
+            if isinstance(value, dict) and ("meta" in value or "value" in value)
+        }
+        guards, context, accepted = _evaluate_guards(
+            pattern, location, captures, meta_nodes, tree_nodes
+        )
+        if not accepted:
+            continue
+        captures = {
+            key: _extract_capture(value, meta_text, context, captures)
+            for key, value in pattern.captures.items()
+        }
+        output.append(
+            Match(
+                rule_id=pattern.rule_id,
+                node=location,
+                capture=captures,
+                guards=guards,
+                rewrite_hint=_format_hint(pattern.rewrite_hint, captures, context),
+            )
+        )
+    return output
+
 
 def identify_issues(
     source: str,
     path: str = "<string>",
     language: str = "python",
 ) -> dict[str, Any]:
-    """Identify rule matches in ``source``.
+    """Find configured ast-grep patterns and join them to OKEB.
 
-    Returns ``{"file", "language", "issues", "summary"}``. Every issue carries
-    the matched rule id, the captured names, the guard status and the strategy
-    text from ``okeb.json``. Nothing here measures energy.
+    Returns the stable ``{"file", "language", "issues", "summary"}`` shape.
     """
-    if language != "python":
+    aliases = {"c++": "cpp", "js": "javascript"}
+    resolved_language = aliases.get(language.lower(), language.lower())
+    language_patterns = tuple(
+        pattern for pattern in MATCHERS if pattern.language == resolved_language
+    )
+    if not language_patterns:
         raise ValueError(
-            "Structural matchers are Python-only; the rule base is "
-            "language-agnostic but the AST shapes are not."
+            f"Unsupported matcher language {language!r}; configured languages: "
+            f"{', '.join(MATCHER_LANGUAGES)}"
         )
 
-    adapter = get_adapter(language)
+    adapter = get_adapter(resolved_language)
+    if adapter.grammar is None:
+        raise ValueError(f"No Tree-sitter grammar available for {resolved_language!r}")
     from tree_sitter import Parser
 
-    root = Parser(adapter.grammar).parse(source.encode("utf-8")).root_node
-    state = parse_code(source, path, language)
+    tree = Parser(adapter.grammar).parse(source.encode("utf-8"))
+    state = parse_code(source, path, resolved_language)
     functions = sorted(state.functions, key=lambda item: item.start_line)
+    root = SgRoot(source, resolved_language)
+    nodes = _node_index(tree.root_node)
 
-    kb = load_kb()
     raw: list[Match] = []
     failures: list[dict[str, str]] = []
-    for matcher in MATCHERS:
+    for index, pattern in enumerate(language_patterns):
         try:
-            raw.extend(matcher(root))
-        except Exception as error:  # a broken matcher must not hide the others
-            failures.append({"matcher": matcher.__name__, "error": str(error)})
+            raw.extend(_run_pattern(root, nodes, pattern))
+        except Exception as error:
+            failures.append(
+                {
+                    "matcher": f"{pattern.rule_id}[{index}]",
+                    "error": str(error),
+                }
+            )
 
     rules_by_node: dict[int, set[str]] = {}
     for match in raw:
         rules_by_node.setdefault(match.node.start_byte, set()).add(match.rule_id)
 
+    kb = load_kb()
     seen: set[tuple[str, int]] = set()
     issues: list[dict[str, Any]] = []
     for match in sorted(raw, key=lambda item: (_line(item.node), item.rule_id)):
@@ -834,9 +1683,8 @@ def identify_issues(
                 "guards": [guard.to_dict() for guard in match.guards],
                 "guard_status": match.guard_status,
                 "confidence": match.confidence,
-                # Evidence strength comes from the knowledge base, not the matcher.
                 "evidence_strength": derived.get("detection_mode", "static"),
-                "evidence": "static structural match",  # never a measurement
+                "evidence": "static structural match",
                 "strategy": (rule or {}).get("strategy", ""),
                 "preconditions": (rule or {}).get("preconditions", ""),
                 "expected_benefit": (rule or {}).get("expected_benefit", ""),
@@ -853,7 +1701,57 @@ def identify_issues(
         "requires_measurement": True,
         "matcher_failures": failures,
     }
-    return {"file": path, "language": language, "issues": issues, "summary": summary}
+    return {
+        "file": path,
+        "language": resolved_language,
+        "issues": issues,
+        "summary": summary,
+    }
+
+
+def audit_rule_coverage() -> dict[str, Any]:
+    """Report executable, aliased, and not-yet-supported OKEB rule IDs."""
+    kb = load_kb()
+    configured = set(IMPLEMENTED_RULE_IDS)
+    audit_rules: list[dict[str, str]] = []
+    counts: dict[str, int] = {}
+
+    for rule in kb.rules:
+        rule_id = str(rule["canonical_id"])
+        mode = str((rule.get("derived") or {}).get("detection_mode", "static"))
+        duplicate_of = rule.get("duplicate_of")
+        if rule_id in configured:
+            status = "implemented"
+            reason = "Validated ast-grep pattern is configured."
+        elif duplicate_of:
+            status = "alias"
+            reason = f"Declared duplicate of {canonical_rule_id(str(duplicate_of))}; no duplicate pattern is configured."
+        elif mode == "profiling":
+            status = "requires_profiling"
+            reason = "Requires runtime profiling; static source patterns cannot establish this rule."
+        elif mode == "hybrid":
+            status = "requires_runtime_context"
+            reason = "Requires runtime or workload context in addition to source structure."
+        else:
+            status = "not_implemented"
+            reason = "No validated static pattern is configured; this rule is not claimed as detected."
+
+        counts[status] = counts.get(status, 0) + 1
+        audit_rules.append(
+            {
+                "rule_id": rule_id,
+                "status": status,
+                "reason": reason,
+                "detection_mode": mode,
+            }
+        )
+
+    return {
+        "rule_count": len(audit_rules),
+        "implemented_count": counts.get("implemented", 0),
+        "status_counts": dict(sorted(counts.items())),
+        "rules": audit_rules,
+    }
 
 
 def _count(values: Iterable[str]) -> dict[str, int]:
@@ -874,17 +1772,27 @@ def _enclosing_function(line: int, functions: list[Any]) -> str | None:
     return None if best is None else best.name
 
 
+def get_adapter_from_path(path: Path) -> str:
+    """Infer a configured matcher language from a source filename."""
+    from modules.code_understanding.language_config import get_language_config_manager
+
+    return get_language_config_manager().detect_language_from_filename(str(path)) or "python"
+
+
 if __name__ == "__main__":  # pragma: no cover - manual demo entry point
     import json
     import sys
-    from pathlib import Path
 
     if len(sys.argv) < 2:
-        raise SystemExit("usage: python -m modules.energy_detection.matcher <file.py>")
+        raise SystemExit("usage: python -m modules.energy_detection.matcher <file>")
     target = Path(sys.argv[1])
     print(
         json.dumps(
-            identify_issues(target.read_text(encoding="utf-8"), str(target)),
+            identify_issues(
+                target.read_text(encoding="utf-8"),
+                str(target),
+                language=get_adapter_from_path(target),
+            ),
             indent=2,
         )
     )
@@ -892,6 +1800,8 @@ if __name__ == "__main__":  # pragma: no cover - manual demo entry point
 
 __all__ = [
     "IMPLEMENTED_RULE_IDS",
+    "MATCHER_LANGUAGES",
     "MATCHERS",
+    "audit_rule_coverage",
     "identify_issues",
 ]

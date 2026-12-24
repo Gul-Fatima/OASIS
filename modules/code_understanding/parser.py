@@ -117,7 +117,37 @@ class _Walker:
 
 def _name_of(node: Node) -> str | None:
     name = node.child_by_field_name("name")
-    return name.text.decode("utf-8", errors="replace") if name is not None else None
+    if name is not None:
+        return name.text.decode("utf-8", errors="replace")
+    if node.type == "function_definition":
+        declarator = node.child_by_field_name("declarator")
+
+        def function_identifier(candidate: Node | None) -> Node | None:
+            if candidate is None:
+                return None
+            if candidate.type == "function_declarator":
+                return first_identifier(candidate.child_by_field_name("declarator"))
+            for child in candidate.named_children:
+                found = function_identifier(child)
+                if found is not None:
+                    return found
+            return None
+
+        def first_identifier(candidate: Node | None) -> Node | None:
+            if candidate is None:
+                return None
+            if candidate.type == "identifier":
+                return candidate
+            for child in candidate.named_children:
+                found = first_identifier(child)
+                if found is not None:
+                    return found
+            return None
+
+        name = function_identifier(declarator)
+        if name is not None:
+            return name.text.decode("utf-8", errors="replace")
+    return None
 
 
 def _function_info(

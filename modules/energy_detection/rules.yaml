@@ -1,0 +1,1982 @@
+version: 1
+specificity_overrides:
+  C3.S1.R3:
+    - C3.S1.R2
+  C4.S2.R3:
+    - C1.S3.R2
+rules:
+  - id: C3.S1.R1
+    language: python
+    pattern: |-
+      for $INDEX in range(len($COLLECTION)):
+          $$$BODY
+    captures:
+      collection: {meta: COLLECTION}
+      index: {meta: INDEX}
+      item: {transform: singular, from: collection}
+    rewrite_hint: "for {item} in {collection}: and replace {collection}[{index}] with {item}"
+    guards:
+      - {name: index_used_only_for_subscript, check: index_only_subscript, reject: true}
+      - {name: collection_not_mutated, check: collection_mutated}
+
+  - id: C3.S1.R1
+    language: cpp
+    pattern: |-
+      for (int $INDEX = 0; $INDEX < $COLLECTION.size(); ++$INDEX) {
+        $$$BODY
+      }
+    captures:
+      collection: {meta: COLLECTION}
+      index: {meta: INDEX}
+      item: {transform: singular, from: collection}
+    rewrite_hint: "iterate directly over {collection} instead of indexing with {index}"
+    guards:
+      - {name: index_used_only_for_subscript, check: index_only_subscript, reject: true}
+      - {name: collection_not_mutated, check: collection_mutated}
+
+  - id: C3.S1.R1
+    language: javascript
+    pattern: |-
+      for (let $INDEX = 0; $INDEX < $COLLECTION.length; $INDEX++) {
+        $$$BODY
+      }
+    captures:
+      collection: {meta: COLLECTION}
+      index: {meta: INDEX}
+      item: {transform: singular, from: collection}
+    rewrite_hint: "iterate directly over {collection} instead of indexing with {index}"
+    guards:
+      - {name: index_used_only_for_subscript, check: index_only_subscript, reject: true}
+      - {name: collection_not_mutated, check: collection_mutated}
+
+  - id: C3.S1.R2
+    language: python
+    pattern: |-
+      for $TARGET in $ITERABLE:
+          $$$BODY
+    captures:
+      target: {meta: TARGET}
+      iterable: {meta: ITERABLE}
+      accumulator: {context: append_accumulator}
+      append_expression: {context: append_expression}
+    rewrite_hint: "{accumulator} = [{append_expression} for {target} in {iterable}]"
+    guards:
+      - {name: body_is_only_appends, check: body_only_appends, reject: true}
+      - {name: accumulator_initialised_as_list, check: previous_list_assignment, variable: accumulator}
+
+  - id: C3.S1.R2
+    language: cpp
+    pattern: |-
+      for (auto $TARGET : $ITERABLE) {
+        $ACCUMULATOR.push_back($EXPRESSION);
+      }
+    captures:
+      target: {meta: TARGET}
+      iterable: {meta: ITERABLE}
+      accumulator: {meta: ACCUMULATOR}
+      append_expression: {meta: EXPRESSION}
+    rewrite_hint: "build {accumulator} with a standard algorithm over {iterable}"
+    guards:
+      - {name: accumulator_initialised_as_list, check: unresolved, detail: "container type and initialization are not inferred"}
+      - {name: body_is_only_appends, check: passed}
+
+  - id: C3.S1.R2
+    language: javascript
+    pattern: |-
+      for (const $TARGET of $ITERABLE) {
+        $ACCUMULATOR.push($EXPRESSION);
+      }
+    captures:
+      target: {meta: TARGET}
+      iterable: {meta: ITERABLE}
+      accumulator: {meta: ACCUMULATOR}
+      append_expression: {meta: EXPRESSION}
+    rewrite_hint: "{accumulator} = [...{iterable}].map(({target}) => {append_expression})"
+    guards:
+      - {name: accumulator_initialised_as_list, check: unresolved, detail: "array initialization is not inferred"}
+      - {name: body_is_only_appends, check: passed}
+
+  - id: C3.S1.R3
+    language: python
+    pattern: |-
+      for $TARGET in $MAPPING.keys():
+          $$$BODY
+    captures:
+      mapping: {meta: MAPPING}
+      target: {meta: TARGET}
+    rewrite_hint: "for {target} in {mapping}:"
+    guards:
+      - {name: only_keys_required, check: passed, detail: "iteration target is bound to a key"}
+      - {name: mapping_not_mutated, check: collection_mutated, variable: mapping}
+
+  - id: C3.S1.R4
+    language: python
+    pattern: |-
+      for $TARGET in $ITERABLE:
+          if $ITEM > $ACCUMULATOR:
+              $ACCUMULATOR = $ITEM
+    reducer: max
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      initial_value: {context: previous_assignment_value}
+    rewrite_hint: "{accumulator} = max({iterable})"
+    guards:
+      - {name: single_branch, check: single_branch_reduction, reducer: max, reject: true}
+      - {name: accumulator_initialised, check: previous_assignment, variable: accumulator, reject: true}
+
+  - id: C3.S1.R4
+    language: python
+    pattern: |-
+      for $TARGET in $ITERABLE:
+          if $ITEM < $ACCUMULATOR:
+              $ACCUMULATOR = $ITEM
+    reducer: min
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      initial_value: {context: previous_assignment_value}
+    rewrite_hint: "{accumulator} = min({iterable})"
+    guards:
+      - {name: single_branch, check: single_branch_reduction, reducer: min, reject: true}
+      - {name: accumulator_initialised, check: previous_assignment, variable: accumulator, reject: true}
+
+  - id: C3.S1.R4
+    language: python
+    pattern: |-
+      for $TARGET in $ITERABLE:
+          if $ITEM >= $ACCUMULATOR:
+              $ACCUMULATOR = $ITEM
+    reducer: max
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      initial_value: {context: previous_assignment_value}
+    rewrite_hint: "{accumulator} = max({iterable})"
+    guards:
+      - {name: single_branch, check: single_branch_reduction, reducer: max, reject: true}
+      - {name: accumulator_initialised, check: previous_assignment, variable: accumulator, reject: true}
+
+  - id: C3.S1.R4
+    language: python
+    pattern: |-
+      for $TARGET in $ITERABLE:
+          if $ACCUMULATOR > $ITEM:
+              $ACCUMULATOR = $ITEM
+    reducer: max
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      initial_value: {context: previous_assignment_value}
+    rewrite_hint: "{accumulator} = max({iterable})"
+    guards:
+      - {name: single_branch, check: single_branch_reduction, reducer: max, reject: true}
+      - {name: accumulator_initialised, check: previous_assignment, variable: accumulator, reject: true}
+
+  - id: C3.S1.R4
+    language: python
+    pattern: |-
+      for $TARGET in $ITERABLE:
+          if $ACCUMULATOR >= $ITEM:
+              $ACCUMULATOR = $ITEM
+    reducer: max
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      initial_value: {context: previous_assignment_value}
+    rewrite_hint: "{accumulator} = max({iterable})"
+    guards:
+      - {name: single_branch, check: single_branch_reduction, reducer: max, reject: true}
+      - {name: accumulator_initialised, check: previous_assignment, variable: accumulator, reject: true}
+
+  - id: C3.S1.R4
+    language: python
+    pattern: |-
+      for $TARGET in $ITERABLE:
+          if $ITEM <= $ACCUMULATOR:
+              $ACCUMULATOR = $ITEM
+    reducer: min
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      initial_value: {context: previous_assignment_value}
+    rewrite_hint: "{accumulator} = min({iterable})"
+    guards:
+      - {name: single_branch, check: single_branch_reduction, reducer: min, reject: true}
+      - {name: accumulator_initialised, check: previous_assignment, variable: accumulator, reject: true}
+
+  - id: C3.S1.R4
+    language: python
+    pattern: |-
+      for $TARGET in $ITERABLE:
+          if $ACCUMULATOR < $ITEM:
+              $ACCUMULATOR = $ITEM
+    reducer: min
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      initial_value: {context: previous_assignment_value}
+    rewrite_hint: "{accumulator} = min({iterable})"
+    guards:
+      - {name: single_branch, check: single_branch_reduction, reducer: min, reject: true}
+      - {name: accumulator_initialised, check: previous_assignment, variable: accumulator, reject: true}
+
+  - id: C3.S1.R4
+    language: python
+    pattern: |-
+      for $TARGET in $ITERABLE:
+          if $ACCUMULATOR <= $ITEM:
+              $ACCUMULATOR = $ITEM
+    reducer: min
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      initial_value: {context: previous_assignment_value}
+    rewrite_hint: "{accumulator} = min({iterable})"
+    guards:
+      - {name: single_branch, check: single_branch_reduction, reducer: min, reject: true}
+      - {name: accumulator_initialised, check: previous_assignment, variable: accumulator, reject: true}
+
+  - id: C3.S5.R2
+    language: python
+    pattern: |-
+      for $TARGET in $ITERABLE:
+          if $PREDICATE:
+              return True
+    captures:
+      iterable: {meta: ITERABLE}
+      predicate: {meta: PREDICATE}
+      target: {meta: TARGET}
+    rewrite_hint: "return any({predicate} for {target} in {iterable})"
+    guards:
+      - {name: returns_true_then_false, check: following_false, reject: true}
+      - {name: predicate_side_effects, check: unresolved, detail: "any() would stop calling the predicate after the first match"}
+
+  - id: C4.S8.R1
+    language: python
+    pattern: |-
+      if $CONDITION:
+          $$$BODY
+    captures:
+      collection: {context: collection}
+      operator: {context: operator}
+    rewrite_hint: {context: rewrite_hint}
+    requires:
+      - {check: empty_container_condition}
+    guards:
+      - {name: truthiness_means_emptiness, check: passed}
+
+  - id: C4.S8.R1
+    language: python
+    pattern: |-
+      while $CONDITION:
+          $$$BODY
+    captures:
+      collection: {context: collection}
+      operator: {context: operator}
+    rewrite_hint: {context: rewrite_hint}
+    requires:
+      - {check: empty_container_condition}
+    guards:
+      - {name: truthiness_means_emptiness, check: passed}
+
+  - id: C4.S8.R1
+    language: cpp
+    pattern: |-
+      if ($COLLECTION.size() == 0) {
+        $$$BODY
+      }
+    captures:
+      collection: {meta: COLLECTION}
+      operator: {value: "=="}
+    rewrite_hint: "{collection}.empty()"
+    guards:
+      - {name: truthiness_means_emptiness, check: passed}
+
+  - id: C10.S4.R1
+    language: python
+    pattern: "$ACCUMULATOR += $FRAGMENT"
+    location: nearest_loop
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      fragment: {meta: FRAGMENT}
+      iterable: {context: loop_iterable}
+    rewrite_hint: "collect fragments in a list and use ''.join(...) instead of {accumulator} += ..."
+    requires:
+      - {check: string_fragment, meta: FRAGMENT}
+    guards:
+      - {name: accumulator_is_string, check: previous_string_assignment, variable: accumulator}
+
+  - id: C10.S4.R1
+    language: cpp
+    pattern: "$ACCUMULATOR += $FRAGMENT"
+    location: nearest_loop
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      fragment: {meta: FRAGMENT}
+      iterable: {context: loop_iterable}
+    rewrite_hint: "buffer fragments and combine them after the loop"
+    requires:
+      - {check: string_fragment, meta: FRAGMENT}
+    guards:
+      - {name: accumulator_is_string, check: unresolved, detail: "accumulator type is not inferred"}
+
+  - id: C10.S4.R1
+    language: javascript
+    pattern: "$ACCUMULATOR += $FRAGMENT"
+    location: nearest_loop
+    captures:
+      accumulator: {meta: ACCUMULATOR}
+      fragment: {meta: FRAGMENT}
+      iterable: {context: loop_iterable}
+    rewrite_hint: "collect fragments and join them after the loop"
+    requires:
+      - {check: string_fragment, meta: FRAGMENT}
+    guards:
+      - {name: accumulator_is_string, check: unresolved, detail: "accumulator type is not inferred"}
+
+  - id: C6.S3.R1
+    language: python
+    pattern: "sum([$EXPRESSION for $TARGET in $ITERABLE])"
+    reducer: sum
+    captures:
+      reducer: {value: sum}
+      expression: {meta: EXPRESSION}
+      iterable: {meta: ITERABLE}
+      target: {meta: TARGET}
+    rewrite_hint: "{reducer}({expression} for {target} in {iterable})"
+    guards:
+      - {name: collection_consumed_once, check: passed}
+      - {name: no_index_needed, check: passed}
+
+  - id: C6.S3.R1
+    language: python
+    pattern: "max([$EXPRESSION for $TARGET in $ITERABLE])"
+    captures:
+      reducer: {value: max}
+      expression: {meta: EXPRESSION}
+      iterable: {meta: ITERABLE}
+      target: {meta: TARGET}
+    rewrite_hint: "{reducer}({expression} for {target} in {iterable})"
+    guards:
+      - {name: collection_consumed_once, check: passed}
+      - {name: no_index_needed, check: passed}
+
+  - id: C6.S3.R1
+    language: python
+    pattern: "min([$EXPRESSION for $TARGET in $ITERABLE])"
+    captures:
+      reducer: {value: min}
+      expression: {meta: EXPRESSION}
+      iterable: {meta: ITERABLE}
+      target: {meta: TARGET}
+    rewrite_hint: "{reducer}({expression} for {target} in {iterable})"
+    guards:
+      - {name: collection_consumed_once, check: passed}
+      - {name: no_index_needed, check: passed}
+
+  - id: C6.S3.R1
+    language: python
+    pattern: "any([$EXPRESSION for $TARGET in $ITERABLE])"
+    captures:
+      reducer: {value: any}
+      expression: {meta: EXPRESSION}
+      iterable: {meta: ITERABLE}
+      target: {meta: TARGET}
+    rewrite_hint: "{reducer}({expression} for {target} in {iterable})"
+    guards:
+      - {name: collection_consumed_once, check: passed}
+      - {name: no_index_needed, check: passed}
+
+  - id: C6.S3.R1
+    language: python
+    pattern: "all([$EXPRESSION for $TARGET in $ITERABLE])"
+    captures:
+      reducer: {value: all}
+      expression: {meta: EXPRESSION}
+      iterable: {meta: ITERABLE}
+      target: {meta: TARGET}
+    rewrite_hint: "{reducer}({expression} for {target} in {iterable})"
+    guards:
+      - {name: collection_consumed_once, check: passed}
+      - {name: no_index_needed, check: passed}
+
+  - id: C1.S3.R1
+    language: python
+    pattern: |-
+      if True:
+          $$$BODY
+    rewrite_hint: "Simplify the branch after confirming the constant condition is intentional."
+    guards:
+      - {name: constant_condition, check: passed}
+
+  - id: C1.S3.R1
+    language: python
+    pattern: |-
+      if False:
+          $$$BODY
+    rewrite_hint: "Remove or simplify the unreachable branch."
+    guards:
+      - {name: constant_condition, check: passed}
+
+  - id: C1.S3.R1
+    language: cpp
+    pattern: |-
+      if (true) {
+        $$$BODY
+      }
+    rewrite_hint: "Simplify the branch after confirming the constant condition is intentional."
+    guards:
+      - {name: constant_condition, check: passed}
+
+  - id: C1.S3.R1
+    language: cpp
+    pattern: |-
+      if (false) {
+        $$$BODY
+      }
+    rewrite_hint: "Remove or simplify the unreachable branch."
+    guards:
+      - {name: constant_condition, check: passed}
+
+  - id: C1.S3.R1
+    language: javascript
+    pattern: |-
+      if (true) {
+        $$$BODY
+      }
+    rewrite_hint: "Simplify the branch after confirming the constant condition is intentional."
+    guards:
+      - {name: constant_condition, check: passed}
+
+  - id: C1.S3.R1
+    language: javascript
+    pattern: |-
+      if (false) {
+        $$$BODY
+      }
+    rewrite_hint: "Remove or simplify the unreachable branch."
+    guards:
+      - {name: constant_condition, check: passed}
+
+  - id: C1.S5.R1
+    language: python
+    pattern: "$LEFT + $RIGHT"
+    location: expression_statement
+    captures:
+      left: {meta: LEFT}
+      right: {meta: RIGHT}
+    rewrite_hint: "Remove the unused arithmetic expression."
+    guards:
+      - {name: result_is_discarded_and_side_effect_free, check: pure_literal_arithmetic, left: LEFT, right: RIGHT, reject: true}
+
+  - id: C1.S5.R1
+    language: cpp
+    pattern: "$LEFT + $RIGHT"
+    location: expression_statement
+    captures:
+      left: {meta: LEFT}
+      right: {meta: RIGHT}
+    rewrite_hint: "Remove the unused arithmetic expression."
+    guards:
+      - {name: result_is_discarded_and_side_effect_free, check: pure_literal_arithmetic, left: LEFT, right: RIGHT, reject: true}
+
+  - id: C1.S5.R1
+    language: javascript
+    pattern: "$LEFT + $RIGHT"
+    location: expression_statement
+    captures:
+      left: {meta: LEFT}
+      right: {meta: RIGHT}
+    rewrite_hint: "Remove the unused arithmetic expression."
+    guards:
+      - {name: result_is_discarded_and_side_effect_free, check: pure_literal_arithmetic, left: LEFT, right: RIGHT, reject: true}
+
+  - id: C3.S3.R1
+    language: cpp
+    pattern: "std::regex $REGEX($PATTERN)"
+    location: nearest_loop
+    captures:
+      regex_pattern: {meta: PATTERN}
+    rewrite_hint: "Construct the fixed regular expression once before the loop and reuse it."
+    requires:
+      - {check: string_fragment, meta: PATTERN}
+    guards:
+      - {name: loop_repeats_regex_construction, check: passed}
+
+  - id: C3.S3.R1
+    language: javascript
+    pattern: "new RegExp($PATTERN)"
+    location: nearest_loop
+    captures:
+      regex_pattern: {meta: PATTERN}
+    rewrite_hint: "Construct the fixed regular expression once before the loop and reuse it."
+    requires:
+      - {check: string_fragment, meta: PATTERN}
+    guards:
+      - {name: loop_repeats_regex_construction, check: passed}
+
+  - id: C3.S7.R1
+    language: python
+    pattern: |-
+      for $ITEM in $COLLECTION:
+          $COLLECTION.remove($ITEM)
+    captures:
+      item: {meta: ITEM}
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Build a filtered collection or iterate over a separate snapshot."
+    guards:
+      - {name: collection_is_modified_during_iteration, check: passed}
+
+  - id: C4.S8.R2
+    language: python
+    pattern: "$LEFT < $MIDDLE and $MIDDLE < $RIGHT"
+    captures:
+      left: {meta: LEFT}
+      middle: {meta: MIDDLE}
+      right: {meta: RIGHT}
+    rewrite_hint: "{left} < {middle} < {right}"
+    guards:
+      - {name: middle_operand_is_reused, check: passed}
+
+  - id: C4.S8.R2
+    language: python
+    pattern: "$LEFT <= $MIDDLE and $MIDDLE <= $RIGHT"
+    captures:
+      left: {meta: LEFT}
+      middle: {meta: MIDDLE}
+      right: {meta: RIGHT}
+    rewrite_hint: "{left} <= {middle} <= {right}"
+    guards:
+      - {name: middle_operand_is_reused, check: passed}
+
+  - id: C4.S8.R2
+    language: python
+    pattern: "$LEFT > $MIDDLE and $MIDDLE > $RIGHT"
+    captures:
+      left: {meta: LEFT}
+      middle: {meta: MIDDLE}
+      right: {meta: RIGHT}
+    rewrite_hint: "{left} > {middle} > {right}"
+    guards:
+      - {name: middle_operand_is_reused, check: passed}
+
+  - id: C4.S8.R2
+    language: python
+    pattern: "$LEFT >= $MIDDLE and $MIDDLE >= $RIGHT"
+    captures:
+      left: {meta: LEFT}
+      middle: {meta: MIDDLE}
+      right: {meta: RIGHT}
+    rewrite_hint: "{left} >= {middle} >= {right}"
+    guards:
+      - {name: middle_operand_is_reused, check: passed}
+
+  - id: C6.S3.R3
+    language: python
+    pattern: "open($PATH).read()"
+    captures:
+      file: {meta: PATH}
+    rewrite_hint: "Process records incrementally if the algorithm does not require the entire file."
+    guards:
+      - {name: streaming_is_applicable, check: unresolved, detail: "The algorithm's need for the complete file and the input size are not known."}
+
+  - id: C6.S3.R3
+    language: python
+    pattern: "open($PATH).readlines()"
+    captures:
+      file: {meta: PATH}
+    rewrite_hint: "Iterate over the file handle if the algorithm can process records incrementally."
+    guards:
+      - {name: streaming_is_applicable, check: unresolved, detail: "The algorithm's need for all lines and the input size are not known."}
+
+  - id: C6.S3.R3
+    language: javascript
+    pattern: "fs.readFileSync($PATH)"
+    captures:
+      file: {meta: PATH}
+    rewrite_hint: "Use a streaming API if the algorithm does not require the entire file."
+    guards:
+      - {name: streaming_is_applicable, check: unresolved, detail: "The algorithm's need for the complete file and the input size are not known."}
+
+  - id: C6.S7.R1
+    language: python
+    pattern: |-
+      def $FUNCTION($PARAMETER = []):
+          $$$BODY
+    captures:
+      function: {meta: FUNCTION}
+      parameter: {meta: PARAMETER}
+    rewrite_hint: "Use a None default and create a fresh collection inside {function}."
+    guards:
+      - {name: default_collection_accumulates_state, check: mutable_default_is_mutated, variable: parameter, reject: true}
+
+  - id: C6.S7.R1
+    language: python
+    pattern: |-
+      def $FUNCTION($PARAMETER = {}):
+          $$$BODY
+    captures:
+      function: {meta: FUNCTION}
+      parameter: {meta: PARAMETER}
+    rewrite_hint: "Use a None default and create a fresh collection inside {function}."
+    guards:
+      - {name: default_collection_accumulates_state, check: mutable_default_is_mutated, variable: parameter, reject: true}
+
+  - id: C6.S7.R1
+    language: python
+    pattern: |-
+      def $FUNCTION($PARAMETER = set()):
+          $$$BODY
+    captures:
+      function: {meta: FUNCTION}
+      parameter: {meta: PARAMETER}
+    rewrite_hint: "Use a None default and create a fresh collection inside {function}."
+    guards:
+      - {name: default_collection_accumulates_state, check: mutable_default_is_mutated, variable: parameter, reject: true}
+
+  - id: C11.S4.R1
+    language: python
+    pattern: "requests.get($$$ARGS)"
+    rewrite_hint: "Use a non-blocking HTTP client in this async function."
+    guards:
+      - {name: call_is_inside_async_function, check: inside_async_function, reject: true}
+      - {name: scheduler_context, check: unresolved, detail: "The executing event-loop or thread context is not known from this file."}
+
+  - id: C11.S4.R1
+    language: python
+    pattern: "urllib.request.urlopen($$$ARGS)"
+    rewrite_hint: "Use a non-blocking HTTP client in this async function."
+    guards:
+      - {name: call_is_inside_async_function, check: inside_async_function, reject: true}
+      - {name: scheduler_context, check: unresolved, detail: "The executing event-loop or thread context is not known from this file."}
+
+  - id: C11.S4.R1
+    language: javascript
+    pattern: "fs.readFileSync($$$ARGS)"
+    rewrite_hint: "Use the asynchronous file API in this async function."
+    guards:
+      - {name: call_is_inside_async_function, check: inside_async_function, reject: true}
+      - {name: scheduler_context, check: unresolved, detail: "The executing event-loop or thread context is not known from this file."}
+
+  - id: C11.S4.R1
+    language: javascript
+    pattern: "child_process.execSync($$$ARGS)"
+    rewrite_hint: "Use an asynchronous child-process API in this async function."
+    guards:
+      - {name: call_is_inside_async_function, check: inside_async_function, reject: true}
+      - {name: scheduler_context, check: unresolved, detail: "The executing event-loop or thread context is not known from this file."}
+
+  - id: C1.S1.R1
+    language: python
+    pattern: "$NEXT"
+    location: statement
+    captures:
+      unreachable_statement: {meta: NEXT}
+    rewrite_hint: "Remove the statement that follows an unconditional terminator."
+    guards:
+      - {name: statement_follows_unconditional_terminator, check: after_terminator, reject: true}
+
+  - id: C1.S1.R1
+    language: cpp
+    pattern: "$NEXT"
+    location: statement
+    captures:
+      unreachable_statement: {meta: NEXT}
+    rewrite_hint: "Remove the statement that follows an unconditional terminator."
+    guards:
+      - {name: statement_follows_unconditional_terminator, check: after_terminator, reject: true}
+
+  - id: C1.S1.R1
+    language: javascript
+    pattern: "$NEXT"
+    location: statement
+    captures:
+      unreachable_statement: {meta: NEXT}
+    rewrite_hint: "Remove the statement that follows an unconditional terminator."
+    guards:
+      - {name: statement_follows_unconditional_terminator, check: after_terminator, reject: true}
+
+  - id: C1.S3.R2
+    language: python
+    pattern: |-
+      if $COND1:
+          $STATEMENT
+      elif $COND2:
+          $STATEMENT
+    captures:
+      first_condition: {meta: COND1}
+      second_condition: {meta: COND2}
+    rewrite_hint: "Combine the identical branches with an `or` condition."
+    guards:
+      - {name: branch_conditions_are_side_effect_free, check: simple_conditions, metas: [COND1, COND2], reject: true}
+      - {name: branch_bodies_are_identical, check: passed}
+
+  - id: C1.S5.R3
+    language: python
+    pattern: "$STRING.lower()"
+    location: expression_statement
+    captures:
+      input: {meta: STRING}
+    rewrite_hint: "Remove the discarded string transformation."
+    guards:
+      - {name: output_is_discarded, check: discarded_literal_transform, meta: STRING, reject: true}
+
+  - id: C1.S5.R3
+    language: javascript
+    pattern: "$STRING.toLowerCase()"
+    location: expression_statement
+    captures:
+      input: {meta: STRING}
+    rewrite_hint: "Remove the discarded string transformation."
+    guards:
+      - {name: output_is_discarded, check: discarded_literal_transform, meta: STRING, reject: true}
+
+  - id: C3.S3.R2
+    language: python
+    pattern: "$NAME = []"
+    location: nearest_loop
+    captures:
+      collection: {meta: NAME}
+    rewrite_hint: "Reuse a collection across iterations only if its contents can be safely reset."
+    guards:
+      - {name: collection_reuse_is_safe, check: unresolved, detail: "Per-iteration state and reset requirements cannot be inferred."}
+
+  - id: C3.S3.R3
+    language: python
+    pattern: |-
+      def $FUNCTION($$$ARGS):
+          $$$BODY
+    location: nearest_loop
+    captures:
+      function: {meta: FUNCTION}
+    rewrite_hint: "Move helper creation outside the loop if closure and per-iteration semantics permit."
+    guards:
+      - {name: closure_semantics_are_preserved, check: unresolved, detail: "Captured values and function identity may be iteration-dependent."}
+
+  - id: C3.S3.R4
+    language: python
+    pattern: |-
+      with open($PATH) as $HANDLE:
+          $$$BODY
+    location: nearest_loop
+    captures:
+      file: {meta: PATH}
+      handle: {meta: HANDLE}
+    rewrite_hint: "Reuse an open resource only when the required lifetime and error handling remain equivalent."
+    guards:
+      - {name: resource_reuse_is_safe, check: unresolved, detail: "Per-item paths, lifetime, and cleanup requirements are not known."}
+
+  - id: C3.S6.R2
+    language: python
+    pattern: "min(sorted($ITERABLE))"
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Use min({iterable}) if sorting and ordering side effects are not required."
+    guards:
+      - {name: sorting_is_unnecessary, check: unresolved, detail: "Comparator behavior and any requirement for sorted output are not known."}
+
+  - id: C3.S6.R2
+    language: python
+    pattern: "max(sorted($ITERABLE))"
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Use max({iterable}) if sorting and ordering side effects are not required."
+    guards:
+      - {name: sorting_is_unnecessary, check: unresolved, detail: "Comparator behavior and any requirement for sorted output are not known."}
+
+  - id: C4.S8.R3
+    language: python
+    pattern: "$LEFT == $RIGHT"
+    captures:
+      left: {meta: LEFT}
+      right: {meta: RIGHT}
+    rewrite_hint: "Use a domain-appropriate tolerance only when approximate equality is intended."
+    guards:
+      - {name: comparison_uses_float_literal, check: float_literal_comparison, reject: true}
+      - {name: exact_equality_is_inappropriate, check: unresolved, detail: "The domain's equality requirements and tolerance are not known."}
+
+  - id: C4.S8.R3
+    language: cpp
+    pattern: "$LEFT == $RIGHT"
+    captures:
+      left: {meta: LEFT}
+      right: {meta: RIGHT}
+    rewrite_hint: "Use a domain-appropriate tolerance only when approximate equality is intended."
+    guards:
+      - {name: comparison_uses_float_literal, check: float_literal_comparison, reject: true}
+      - {name: exact_equality_is_inappropriate, check: unresolved, detail: "The domain's equality requirements and tolerance are not known."}
+
+  - id: C4.S8.R3
+    language: javascript
+    pattern: "$LEFT == $RIGHT"
+    captures:
+      left: {meta: LEFT}
+      right: {meta: RIGHT}
+    rewrite_hint: "Use a domain-appropriate tolerance only when approximate equality is intended."
+    guards:
+      - {name: comparison_uses_float_literal, check: float_literal_comparison, reject: true}
+      - {name: exact_equality_is_inappropriate, check: unresolved, detail: "The domain's equality requirements and tolerance are not known."}
+
+  - id: C6.S3.R2
+    language: python
+    pattern: "sum(list($ITERABLE))"
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Pass {iterable} directly to sum() to avoid materializing an intermediate list."
+    guards:
+      - {name: eager_evaluation_semantics_are_preserved, check: unresolved, detail: "Iteration side effects and exception ordering may change when the intermediate list is removed."}
+
+  - id: C6.S3.R2
+    language: python
+    pattern: "min(list($ITERABLE))"
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Pass {iterable} directly to min() when eager materialization is unnecessary."
+    guards:
+      - {name: eager_evaluation_semantics_are_preserved, check: unresolved, detail: "Iteration side effects and exception ordering may change when the intermediate list is removed."}
+
+  - id: C6.S3.R2
+    language: python
+    pattern: "max(list($ITERABLE))"
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Pass {iterable} directly to max() when eager materialization is unnecessary."
+    guards:
+      - {name: eager_evaluation_semantics_are_preserved, check: unresolved, detail: "Iteration side effects and exception ordering may change when the intermediate list is removed."}
+
+  - id: C2.S1.R1
+    language: python
+    pattern: |-
+      def $FUNCTION($ARG):
+          return $TARGET($ARG)
+    captures:
+      function: {meta: FUNCTION}
+      target: {meta: TARGET}
+    rewrite_hint: "Remove {function} only if its public API and polymorphic behavior do not require the wrapper."
+    guards:
+      - {name: wrapper_has_no_additional_logic, check: passed}
+      - {name: wrapper_is_not_an_interface_boundary, check: unresolved, detail: "Callers, decorators, overrides, and API contracts are outside this syntax match."}
+
+  - id: C2.S1.R1
+    language: python
+    pattern: |-
+      def $FUNCTION():
+          return $TARGET()
+    captures:
+      function: {meta: FUNCTION}
+      target: {meta: TARGET}
+    rewrite_hint: "Remove {function} only if its public API and polymorphic behavior do not require the wrapper."
+    guards:
+      - {name: wrapper_has_no_additional_logic, check: passed}
+      - {name: wrapper_is_not_an_interface_boundary, check: unresolved, detail: "Callers, decorators, overrides, and API contracts are outside this syntax match."}
+
+  - id: C2.S1.R1
+    language: javascript
+    pattern: |-
+      function $FUNCTION($ARG) {
+        return $TARGET($ARG);
+      }
+    captures:
+      function: {meta: FUNCTION}
+      target: {meta: TARGET}
+    rewrite_hint: "Remove {function} only if its public API and polymorphic behavior do not require the wrapper."
+    guards:
+      - {name: wrapper_has_no_additional_logic, check: passed}
+      - {name: wrapper_is_not_an_interface_boundary, check: unresolved, detail: "Callers, decorators, overrides, and API contracts are outside this syntax match."}
+
+  - id: C2.S1.R1
+    language: cpp
+    pattern: |-
+      int $FUNCTION($TYPE $ARG) {
+        return $TARGET($ARG);
+      }
+    captures:
+      function: {meta: FUNCTION}
+      target: {meta: TARGET}
+    rewrite_hint: "Remove {function} only if its public API and polymorphic behavior do not require the wrapper."
+    guards:
+      - {name: wrapper_has_no_additional_logic, check: passed}
+      - {name: wrapper_is_not_an_interface_boundary, check: unresolved, detail: "Callers and API contracts are outside this syntax match."}
+
+  - id: C1.S2.R1
+    language: python
+    pattern: "$NAME = $VALUE"
+    location: statement
+    captures:
+      name: {meta: NAME}
+      value: {meta: VALUE}
+    rewrite_hint: "Remove the earlier assignment to {name} if it has no required effect."
+    guards:
+      - {name: first_assignment_is_never_read, check: immediately_overwritten_literal, variable: name, reject: true}
+
+  - id: C1.S3.R3
+    language: python
+    pattern: |-
+      while $CONDITION:
+          if $CONDITION:
+              $$$BODY
+    captures:
+      condition: {meta: CONDITION}
+    rewrite_hint: "Remove the repeated inner condition when the loop condition is side-effect-free."
+    guards:
+      - {name: repeated_condition_is_side_effect_free, check: simple_conditions, metas: [CONDITION], reject: true}
+      - {name: inner_check_is_redundant, check: passed}
+
+  - id: C1.S5.R2
+    language: python
+    pattern: "[$$$ITEMS]"
+    location: expression_statement
+    rewrite_hint: "Remove the unused temporary collection."
+    guards:
+      - {name: collection_is_discarded_and_side_effect_free, check: discarded_literal_collection, reject: true}
+
+  - id: C1.S5.R2
+    language: javascript
+    pattern: "[$$$ITEMS]"
+    location: expression_statement
+    rewrite_hint: "Remove the unused temporary collection."
+    guards:
+      - {name: collection_is_discarded_and_side_effect_free, check: discarded_literal_collection, reject: true}
+
+  - id: C3.S2.R3
+    language: python
+    pattern: "os.getenv($KEY)"
+    location: nearest_loop
+    captures:
+      key: {meta: KEY}
+    rewrite_hint: "Cache this configuration lookup before the loop if the environment cannot change."
+    requires:
+      - {check: string_fragment, meta: KEY}
+    guards:
+      - {name: configuration_is_stable, check: unresolved, detail: "Environment mutation during the loop cannot be ruled out from this source."}
+
+  - id: C3.S2.R3
+    language: python
+    pattern: "os.environ.get($KEY)"
+    location: nearest_loop
+    captures:
+      key: {meta: KEY}
+    rewrite_hint: "Cache this configuration lookup before the loop if the environment cannot change."
+    requires:
+      - {check: string_fragment, meta: KEY}
+    guards:
+      - {name: configuration_is_stable, check: unresolved, detail: "Environment mutation during the loop cannot be ruled out from this source."}
+
+  - id: C3.S2.R3
+    language: cpp
+    pattern: "$FUNCTION($KEY)"
+    location: nearest_loop
+    captures:
+      key: {meta: KEY}
+      function: {meta: FUNCTION}
+    rewrite_hint: "Cache this configuration lookup before the loop if the environment cannot change."
+    requires:
+      - {check: capture_equals, variable: function, value: "std::getenv"}
+      - {check: string_fragment, meta: KEY}
+    guards:
+      - {name: configuration_is_stable, check: unresolved, detail: "Environment mutation during the loop cannot be ruled out from this source."}
+
+  - id: C3.S2.R3
+    language: javascript
+    pattern: "process.env.$KEY"
+    location: nearest_loop
+    captures:
+      key: {meta: KEY}
+    rewrite_hint: "Cache this configuration lookup before the loop if the environment cannot change."
+    guards:
+      - {name: configuration_is_stable, check: unresolved, detail: "Environment mutation during the loop cannot be ruled out from this source."}
+
+  - id: C3.S6.R1
+    language: python
+    pattern: "list($ITERABLE)[:$LIMIT]"
+    captures:
+      iterable: {meta: ITERABLE}
+      limit: {meta: LIMIT}
+    rewrite_hint: "Use a bounded iterator such as islice({iterable}, {limit}) if later elements are unnecessary."
+    guards:
+      - {name: only_prefix_is_required, check: unresolved, detail: "The consumer's need for later elements is not established by this expression."}
+
+  - id: C3.S6.R1
+    language: javascript
+    pattern: "Array.from($ITERABLE).slice(0, $LIMIT)"
+    captures:
+      iterable: {meta: ITERABLE}
+      limit: {meta: LIMIT}
+    rewrite_hint: "Use a bounded iteration when later elements are not required."
+    guards:
+      - {name: only_prefix_is_required, check: unresolved, detail: "The consumer's need for later elements is not established by this expression."}
+
+  - id: C3.S6.R4
+    language: python
+    pattern: "sorted($ITERABLE)[:$LIMIT]"
+    captures:
+      iterable: {meta: ITERABLE}
+      limit: {meta: LIMIT}
+    rewrite_hint: "Use a top-k selection algorithm when {limit} is small relative to the input."
+    guards:
+      - {name: limit_is_small_and_order_is_preserved, check: unresolved, detail: "The limit, input size, and tie-breaking requirements are not known."}
+
+  - id: C3.S2.R1
+    language: python
+    pattern: |-
+      while $INDEX < len($COLLECTION):
+          $$$BODY
+    captures:
+      index: {meta: INDEX}
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Cache len({collection}) before the loop if the collection remains unchanged."
+    guards:
+      - {name: loop_bound_is_unchanged, check: loop_bound_invariant, variable: collection, reject: true}
+
+  - id: C3.S5.R1
+    language: python
+    pattern: |-
+      for $ITEM in $ITERABLE:
+          if $ITEM == $TARGET:
+              $RESULT = $ITEM
+    captures:
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      target: {meta: TARGET}
+      result: {meta: RESULT}
+    rewrite_hint: "Stop the search after the first match if later matches and side effects are unnecessary."
+    guards:
+      - {name: loop_has_no_early_exit, check: no_loop_exit, reject: true}
+      - {name: first_match_is_sufficient, check: unresolved, detail: "The need to process later matches or preserve later side effects is not known."}
+
+  - id: C3.S4.R1
+    language: python
+    pattern: |-
+      for $OUTER_ITEM in $OUTER:
+          for $INNER_ITEM in $INNER:
+              if $INNER_ITEM in $COLLECTION:
+                  $$$BODY
+    captures:
+      outer: {meta: OUTER}
+      inner: {meta: INNER}
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Build a set from {collection} before the loops if its membership semantics are preserved."
+    requires:
+      - {check: literal_list_membership_collection, variable: collection, minimum_size: 4}
+    guards:
+      - {name: workload_makes_set_conversion_beneficial, check: unresolved, detail: "The outer and inner iteration counts are not known."}
+
+  - id: C3.S4.R3
+    language: python
+    pattern: |-
+      for $LEFT in range(len($COLLECTION)):
+          for $RIGHT in range(len($COLLECTION)):
+              if $COLLECTION[$LEFT] == $COLLECTION[$RIGHT]:
+                  $$$BODY
+    captures:
+      left_index: {meta: LEFT}
+      right_index: {meta: RIGHT}
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Avoid evaluating both orientations of each pair if equality is symmetric and self-pairs are unnecessary."
+    requires:
+      - {check: literal_list_membership_collection, variable: collection, minimum_size: 4}
+    guards:
+      - {name: pair_symmetry_and_self_pair_requirements, check: unresolved, detail: "The algorithm's need for both pair orientations and diagonal comparisons is not known."}
+
+  - id: C3.S6.R3
+    language: python
+    pattern: "list(filter($PREDICATE, $CURSOR.fetchall()))"
+    captures:
+      predicate: {meta: PREDICATE}
+      cursor: {meta: CURSOR}
+    rewrite_hint: "Push the filter into the data source when equivalent filtering is supported."
+    guards:
+      - {name: source_side_filtering_is_equivalent, check: unresolved, detail: "The source query, filtering semantics, and data-source support are not known."}
+
+  - id: C4.S1.R2
+    language: python
+    pattern: "($LEFT is $LEFT_VALUE) & ($RIGHT is $RIGHT_VALUE)"
+    captures:
+      left: {meta: LEFT}
+      right: {meta: RIGHT}
+    rewrite_hint: "Use `and` so the second side is skipped when the first is false."
+    guards:
+      - {name: both_operands_are_boolean_identity_checks, check: passed}
+
+  - id: C4.S2.R3
+    language: python
+    pattern: |-
+      if $CONDITION:
+          $STATEMENT1
+      elif $CONDITION:
+          $STATEMENT2
+    captures:
+      condition: {meta: CONDITION}
+    rewrite_hint: "Remove the unreachable repeated conditional branch."
+    guards:
+      - {name: repeated_condition_is_side_effect_free, check: simple_conditions, metas: [CONDITION], reject: true}
+
+  - id: C4.S3.R1
+    language: python
+    pattern: |-
+      if $FIRST:
+          if $SECOND:
+              if $THIRD:
+                  $$$BODY
+    rewrite_hint: "Consider reducing nested condition depth while preserving branch and cleanup behavior."
+    guards:
+      - {name: nesting_is_required_by_control_flow, check: unresolved, detail: "Whether branches can be safely flattened depends on surrounding control flow."}
+
+  - id: C4.S3.R1
+    language: cpp
+    pattern: |-
+      if ($FIRST) {
+        if ($SECOND) {
+          if ($THIRD) {
+            $$$BODY
+          }
+        }
+      }
+    rewrite_hint: "Consider reducing nested condition depth while preserving branch and cleanup behavior."
+    guards:
+      - {name: nesting_is_required_by_control_flow, check: unresolved, detail: "Whether branches can be safely flattened depends on surrounding control flow."}
+
+  - id: C4.S3.R1
+    language: javascript
+    pattern: |-
+      if ($FIRST) {
+        if ($SECOND) {
+          if ($THIRD) {
+            $$$BODY
+          }
+        }
+      }
+    rewrite_hint: "Consider reducing nested condition depth while preserving branch and cleanup behavior."
+    guards:
+      - {name: nesting_is_required_by_control_flow, check: unresolved, detail: "Whether branches can be safely flattened depends on surrounding control flow."}
+
+  - id: C4.S4.R2
+    language: python
+    pattern: |-
+      if $OBJECT == $CASE1:
+          $$$BODY1
+      elif $OBJECT == $CASE2:
+          $$$BODY2
+    captures:
+      object: {meta: OBJECT}
+      first_case: {meta: CASE1}
+      second_case: {meta: CASE2}
+    rewrite_hint: "Consider match/case or a dispatch table for repeated literal checks on {object}."
+    guards:
+      - {name: cases_are_distinct_literals, check: literal_captures_differ, first: CASE1, second: CASE2, reject: true}
+      - {name: dispatch_refactor_is_appropriate, check: unresolved, detail: "Branch count, maintenance needs, and dispatch cost are not known."}
+
+  - id: C6.S2.R1
+    language: python
+    pattern: |-
+      for $ITEM in list($COLLECTION):
+          $$$BODY
+    captures:
+      item: {meta: ITEM}
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Iterate the original collection if a snapshot is not required."
+    guards:
+      - {name: snapshot_is_unnecessary, check: unresolved, detail: "The loop may depend on snapshot isolation if the source changes during iteration."}
+
+  - id: C6.S2.R2
+    language: python
+    pattern: "list(list($COLLECTION))"
+    captures:
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Remove one redundant list() copy."
+    guards:
+      - {name: inner_list_is_fresh_and_unaliased, check: passed}
+
+  - id: C6.S5.R3
+    language: python
+    pattern: "bytearray()"
+    location: nearest_loop
+    rewrite_hint: "Reuse a byte buffer across iterations only if it can be reset safely."
+    guards:
+      - {name: buffer_reuse_preserves_contents_and_ownership, check: unresolved, detail: "Per-iteration contents, ownership, and reset requirements are not known."}
+
+  - id: C6.S5.R3
+    language: javascript
+    pattern: "Buffer.alloc($SIZE)"
+    location: nearest_loop
+    captures:
+      size: {meta: SIZE}
+    rewrite_hint: "Reuse a buffer across iterations only if it can be reset safely."
+    guards:
+      - {name: buffer_reuse_preserves_contents_and_ownership, check: unresolved, detail: "Per-iteration contents, ownership, and reset requirements are not known."}
+
+  - id: C6.S5.R3
+    language: javascript
+    pattern: "Buffer.allocUnsafe($SIZE)"
+    location: nearest_loop
+    captures:
+      size: {meta: SIZE}
+    rewrite_hint: "Reuse a buffer across iterations only if it can be reset safely."
+    guards:
+      - {name: buffer_reuse_preserves_contents_and_ownership, check: unresolved, detail: "Per-iteration contents, ownership, and reset requirements are not known."}
+
+  - id: C6.S6.R3
+    language: python
+    pattern: "$HANDLE = open($PATH)"
+    location: nearest_loop
+    captures:
+      handle: {meta: HANDLE}
+      path: {meta: PATH}
+    rewrite_hint: "Ensure each resource acquired in the loop has deterministic cleanup."
+    guards:
+      - {name: resource_cleanup_is_unknown, check: resource_not_explicitly_closed, variable: handle, reject: true}
+
+  - id: C6.S7.R2
+    language: python
+    pattern: "global $GLOBAL"
+    captures:
+      global: {meta: GLOBAL}
+    rewrite_hint: "Make the mutable state lifetime and ownership explicit."
+    guards:
+      - {name: global_state_is_mutated, check: global_collection_mutated, variable: global, reject: true}
+
+  - id: C1.S4.R1
+    language: python
+    pattern: "$VALUE + $VALUE"
+    captures:
+      value: {meta: VALUE}
+    rewrite_hint: "Compute the repeated identifier expression once and reuse its value."
+    guards:
+      - {name: repeated_expression_is_a_simple_identifier, check: capture_is_identifier, meta: VALUE, reject: true}
+      - {name: expression_evaluation_is_side_effect_free, check: passed}
+
+  - id: C1.S4.R1
+    language: cpp
+    pattern: "$VALUE + $VALUE"
+    captures:
+      value: {meta: VALUE}
+    rewrite_hint: "Compute the repeated identifier expression once and reuse its value."
+    guards:
+      - {name: repeated_expression_is_a_simple_identifier, check: capture_is_identifier, meta: VALUE, reject: true}
+      - {name: expression_evaluation_is_side_effect_free, check: passed}
+
+  - id: C1.S4.R1
+    language: javascript
+    pattern: "$VALUE + $VALUE"
+    captures:
+      value: {meta: VALUE}
+    rewrite_hint: "Compute the repeated identifier expression once and reuse its value."
+    guards:
+      - {name: repeated_expression_is_a_simple_identifier, check: capture_is_identifier, meta: VALUE, reject: true}
+      - {name: expression_evaluation_is_side_effect_free, check: passed}
+
+  - id: C1.S7.R1
+    language: python
+    pattern: "return $NAME"
+    captures:
+      name: {meta: NAME}
+    rewrite_hint: "Return the computed expression directly when the temporary adds no clarity."
+    guards:
+      - {name: temporary_is_single_use_and_transformed, check: single_use_transformed_temporary, variable: name, reject: true}
+
+  - id: C3.S2.R2
+    language: python
+    pattern: "sorted($COLLECTION)"
+    captures:
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Hoist the repeated sort when the collection is unchanged throughout the loop."
+    guards:
+      - {name: sort_is_inside_loop_with_unchanged_collection, check: inside_loop_unchanged_collection, variable: collection, reject: true}
+      - {name: hoisting_preserves_iteration_semantics, check: unresolved, detail: "Loop execution count and mutations through aliases or calls are not known."}
+
+  - id: C3.S2.R4
+    language: python
+    pattern: |-
+      for $ITEM in $ITERABLE:
+          $$$BODY
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Consider combining adjacent independent passes over {iterable}."
+    guards:
+      - {name: immediately_preceding_loop_uses_same_collection, check: adjacent_loop_same_collection, variable: iterable, reject: true}
+      - {name: loops_can_be_combined_without_dependency_changes, check: unresolved, detail: "Whether the loop bodies are independent and safe to combine requires control-flow review."}
+
+  - id: C3.S2.R4
+    language: cpp
+    pattern: |-
+      for (auto $ITEM : $ITERABLE) {
+        $$$BODY
+      }
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Consider combining adjacent independent passes over {iterable}."
+    guards:
+      - {name: immediately_preceding_loop_uses_same_collection, check: adjacent_loop_same_collection, variable: iterable, reject: true}
+      - {name: loops_can_be_combined_without_dependency_changes, check: unresolved, detail: "Whether the loop bodies are independent and safe to combine requires control-flow review."}
+
+  - id: C3.S2.R4
+    language: cpp
+    pattern: |-
+      for (const auto $ITEM : $ITERABLE) {
+        $$$BODY
+      }
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Consider combining adjacent independent passes over {iterable}."
+    guards:
+      - {name: immediately_preceding_loop_uses_same_collection, check: adjacent_loop_same_collection, variable: iterable, reject: true}
+      - {name: loops_can_be_combined_without_dependency_changes, check: unresolved, detail: "Whether the loop bodies are independent and safe to combine requires control-flow review."}
+
+  - id: C3.S2.R4
+    language: javascript
+    pattern: |-
+      for (const $ITEM of $ITERABLE) {
+        $$$BODY
+      }
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Consider combining adjacent independent passes over {iterable}."
+    guards:
+      - {name: immediately_preceding_loop_uses_same_collection, check: adjacent_loop_same_collection, variable: iterable, reject: true}
+      - {name: loops_can_be_combined_without_dependency_changes, check: unresolved, detail: "Whether the loop bodies are independent and safe to combine requires control-flow review."}
+
+  - id: C3.S2.R4
+    language: javascript
+    pattern: |-
+      for (let $ITEM of $ITERABLE) {
+        $$$BODY
+      }
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Consider combining adjacent independent passes over {iterable}."
+    guards:
+      - {name: immediately_preceding_loop_uses_same_collection, check: adjacent_loop_same_collection, variable: iterable, reject: true}
+      - {name: loops_can_be_combined_without_dependency_changes, check: unresolved, detail: "Whether the loop bodies are independent and safe to combine requires control-flow review."}
+
+  - id: C1.S1.R3
+    language: python
+    pattern: |-
+      if $CONDITION:
+          return $VALUE
+      else:
+          return $VALUE
+    captures:
+      condition: {meta: CONDITION}
+      value: {meta: VALUE}
+    rewrite_hint: "Remove the conditional when both paths return the same value."
+    guards:
+      - {name: condition_is_side_effect_free, check: simple_conditions, metas: [CONDITION], reject: true}
+      - {name: branches_return_the_same_value, check: passed}
+
+  - id: C1.S1.R3
+    language: cpp
+    pattern: |-
+      if ($CONDITION) {
+        return $VALUE;
+      } else {
+        return $VALUE;
+      }
+    captures:
+      condition: {meta: CONDITION}
+      value: {meta: VALUE}
+    rewrite_hint: "Remove the conditional when both paths return the same value."
+    guards:
+      - {name: condition_is_side_effect_free, check: simple_conditions, metas: [CONDITION], reject: true}
+      - {name: branches_return_the_same_value, check: passed}
+
+  - id: C1.S1.R3
+    language: javascript
+    pattern: |-
+      if ($CONDITION) {
+        return $VALUE;
+      } else {
+        return $VALUE;
+      }
+    captures:
+      condition: {meta: CONDITION}
+      value: {meta: VALUE}
+    rewrite_hint: "Remove the conditional when both paths return the same value."
+    guards:
+      - {name: condition_is_side_effect_free, check: simple_conditions, metas: [CONDITION], reject: true}
+      - {name: branches_return_the_same_value, check: passed}
+
+  - id: C1.S6.R1
+    language: python
+    pattern: "$NAME = 0"
+    location: statement
+    captures:
+      name: {meta: NAME}
+    rewrite_hint: "Remove the unused initialization of {name} if it is overwritten before any read."
+    guards:
+      - {name: initialization_is_overwritten_without_a_read, check: initial_value_overwritten_after_gap, variable: name, reject: true}
+
+  - id: C2.S2.R1
+    language: python
+    pattern: |-
+      def $METHOD(self, $$$PARAMS):
+          $$$BODY
+    captures:
+      method: {meta: METHOD}
+    rewrite_hint: "Consider making {method} a static utility if its instance behavior and API contract permit it."
+    guards:
+      - {name: method_does_not_access_instance_state, check: instance_state_not_accessed, reject: true}
+      - {name: conversion_preserves_class_contracts, check: unresolved, detail: "Subclass overrides, external callers, and interface requirements are not known."}
+
+  - id: C3.S4.R2
+    language: python
+    pattern: |-
+      for $RECORD in $RECORDS:
+          for $CANDIDATE in $CANDIDATES:
+              if $CANDIDATE.$KEY == $RECORD.$KEY:
+                  break
+    captures:
+      record: {meta: RECORD}
+      records: {meta: RECORDS}
+      candidate: {meta: CANDIDATE}
+      candidates: {meta: CANDIDATES}
+      key: {meta: KEY}
+    rewrite_hint: "Build an index for {candidates} by {key} before searching it for each record."
+    guards:
+      - {name: first_matching_record_is_sufficient, check: unresolved, detail: "Key uniqueness, duplicate handling, and index construction costs are not known."}
+
+  - id: C3.S4.R2
+    language: cpp
+    pattern: |-
+      for (auto $RECORD : $RECORDS) {
+        for (auto $CANDIDATE : $CANDIDATES) {
+          if ($CANDIDATE.$KEY == $RECORD.$KEY) {
+            break;
+          }
+        }
+      }
+    captures:
+      record: {meta: RECORD}
+      records: {meta: RECORDS}
+      candidate: {meta: CANDIDATE}
+      candidates: {meta: CANDIDATES}
+      key: {meta: KEY}
+    rewrite_hint: "Build an index for {candidates} by {key} before searching it for each record."
+    guards:
+      - {name: first_matching_record_is_sufficient, check: unresolved, detail: "Key uniqueness, duplicate handling, and index construction costs are not known."}
+
+  - id: C3.S4.R2
+    language: javascript
+    pattern: |-
+      for (const $RECORD of $RECORDS) {
+        for (const $CANDIDATE of $CANDIDATES) {
+          if ($CANDIDATE.$KEY === $RECORD.$KEY) {
+            break;
+          }
+        }
+      }
+    captures:
+      record: {meta: RECORD}
+      records: {meta: RECORDS}
+      candidate: {meta: CANDIDATE}
+      candidates: {meta: CANDIDATES}
+      key: {meta: KEY}
+    rewrite_hint: "Build an index for {candidates} by {key} before searching it for each record."
+    guards:
+      - {name: first_matching_record_is_sufficient, check: unresolved, detail: "Key uniqueness, duplicate handling, and index construction costs are not known."}
+
+  - id: C5.S4.R1
+    language: python
+    pattern: "sum([$EXPRESSION for $ITEM in $ITERABLE])"
+    captures:
+      expression: {meta: EXPRESSION}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Pass a generator expression to sum() to avoid materializing an intermediate list."
+    guards:
+      - {name: intermediate_list_is_consumed_once, check: passed}
+      - {name: generator_evaluation_preserves_required_behavior, check: unresolved, detail: "Memory use, side effects, and exception timing should be reviewed."}
+
+  - id: C5.S4.R1
+    language: python
+    pattern: "any([$EXPRESSION for $ITEM in $ITERABLE])"
+    captures:
+      expression: {meta: EXPRESSION}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Pass a generator expression to any() to avoid materializing an intermediate list."
+    guards:
+      - {name: intermediate_list_is_consumed_once, check: passed}
+      - {name: generator_evaluation_preserves_required_behavior, check: unresolved, detail: "Memory use, side effects, and exception timing should be reviewed."}
+
+  - id: C5.S4.R1
+    language: python
+    pattern: "all([$EXPRESSION for $ITEM in $ITERABLE])"
+    captures:
+      expression: {meta: EXPRESSION}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Pass a generator expression to all() to avoid materializing an intermediate list."
+    guards:
+      - {name: intermediate_list_is_consumed_once, check: passed}
+      - {name: generator_evaluation_preserves_required_behavior, check: unresolved, detail: "Memory use, side effects, and exception timing should be reviewed."}
+
+  - id: C5.S4.R1
+    language: python
+    pattern: "min([$EXPRESSION for $ITEM in $ITERABLE])"
+    captures:
+      expression: {meta: EXPRESSION}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Pass a generator expression to min() to avoid materializing an intermediate list."
+    guards:
+      - {name: intermediate_list_is_consumed_once, check: passed}
+      - {name: generator_evaluation_preserves_required_behavior, check: unresolved, detail: "Memory use, side effects, and exception timing should be reviewed."}
+
+  - id: C5.S4.R1
+    language: python
+    pattern: "max([$EXPRESSION for $ITEM in $ITERABLE])"
+    captures:
+      expression: {meta: EXPRESSION}
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Pass a generator expression to max() to avoid materializing an intermediate list."
+    guards:
+      - {name: intermediate_list_is_consumed_once, check: passed}
+      - {name: generator_evaluation_preserves_required_behavior, check: unresolved, detail: "Memory use, side effects, and exception timing should be reviewed."}
+
+  - id: C6.S6.R1
+    language: python
+    pattern: "open($PATH)"
+    captures:
+      path: {meta: PATH}
+    rewrite_hint: "Use a context manager or guaranteed cleanup for the file handle."
+    guards:
+      - {name: assigned_file_handle_is_not_closed, check: assigned_file_not_closed, reject: true}
+      - {name: cleanup_is_guaranteed_on_every_path, check: unresolved, detail: "Exceptions, early returns, and cleanup performed outside this function are not fully modeled."}
+
+  - id: C7.S3.R1
+    language: python
+    pattern: "$FUNCTION($COLLECTION[1:])"
+    captures:
+      function: {meta: FUNCTION}
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Consider iterative processing to avoid one recursive call and sequence slice per element."
+    guards:
+      - {name: recursion_consumes_one_sequence_element, check: linear_sequence_recursion, function: function, collection: collection, reject: true}
+      - {name: iterative_rewrite_preserves_order_and_base_case, check: unresolved, detail: "Call-stack limits, evaluation order, and result construction need review."}
+
+  - id: C6.S1.R3
+    language: python
+    pattern: |-
+      class $CLASS:
+          $$$BODY
+    captures:
+      class: {meta: CLASS}
+    rewrite_hint: "Consider a lightweight data container for {class} if its class behavior and API are unnecessary."
+    guards:
+      - {name: class_contains_only_simple_data_fields, check: simple_data_container_class, reject: true}
+      - {name: data_container_preserves_required_behavior, check: unresolved, detail: "Mutability, identity, API compatibility, and serialization requirements need review."}
+
+  - id: C4.S2.R2
+    language: python
+    pattern: |-
+      if $CONDITION and $CONDITION:
+          $$$BODY
+    captures:
+      condition: {meta: CONDITION}
+    rewrite_hint: "Evaluate the repeated condition once when its truth value is stable."
+    guards:
+      - {name: repeated_condition_is_a_simple_identifier, check: capture_is_identifier, meta: CONDITION, reject: true}
+      - {name: repeated_read_has_measurable_cost, check: unresolved, detail: "The cost of reading the identifier and the benefit of simplifying the branch are workload-dependent."}
+
+  - id: C4.S2.R2
+    language: cpp
+    pattern: |-
+      if ($CONDITION && $CONDITION) {
+        $$$BODY
+      }
+    captures:
+      condition: {meta: CONDITION}
+    rewrite_hint: "Evaluate the repeated condition once when its truth value is stable."
+    guards:
+      - {name: repeated_condition_is_a_simple_identifier, check: capture_is_identifier, meta: CONDITION, reject: true}
+      - {name: condition_evaluation_has_no_overloaded_side_effects, check: unresolved, detail: "The identifier's conversion and overloaded operators depend on its type."}
+
+  - id: C4.S2.R2
+    language: javascript
+    pattern: |-
+      if ($CONDITION && $CONDITION) {
+        $$$BODY
+      }
+    captures:
+      condition: {meta: CONDITION}
+    rewrite_hint: "Evaluate the repeated condition once when its truth value is stable."
+    guards:
+      - {name: repeated_condition_is_a_simple_identifier, check: capture_is_identifier, meta: CONDITION, reject: true}
+      - {name: identifier_resolution_is_stable, check: unresolved, detail: "Dynamic scope and proxy-backed bindings are not modeled."}
+
+  - id: C4.S3.R3
+    language: python
+    pattern: "$FIRST if $CONDITION1 else $SECOND if $CONDITION2 else $THIRD"
+    captures:
+      first_condition: {meta: CONDITION1}
+      second_condition: {meta: CONDITION2}
+    rewrite_hint: "Expand the nested conditional expression into explicit branches or a clearer dispatch."
+    guards:
+      - {name: conditions_are_simple, check: simple_conditions, metas: [CONDITION1, CONDITION2], reject: true}
+      - {name: expression_complexity_justifies_refactoring, check: unresolved, detail: "The expression's surrounding context and readability requirements are not known."}
+
+  - id: C3.S4.R4
+    language: python
+    pattern: |-
+      for $RECORD in $RECORDS:
+          for $CANDIDATE in $CANDIDATES:
+              if $CANDIDATE.$KEY == $RECORD.$KEY:
+                  $$$BODY
+    captures:
+      record: {meta: RECORD}
+      records: {meta: RECORDS}
+      candidate: {meta: CANDIDATE}
+      candidates: {meta: CANDIDATES}
+      key: {meta: KEY}
+    rewrite_hint: "Consider a keyed join or index for repeated matching on {key}."
+    guards:
+      - {name: join_processes_all_matching_records, check: nested_join_without_early_exit, reject: true}
+      - {name: join_reordering_preserves_semantics, check: unresolved, detail: "Duplicate handling, ordering, and memory use require review."}
+
+  - id: C3.S4.R4
+    language: cpp
+    pattern: |-
+      for (auto $RECORD : $RECORDS) {
+        for (auto $CANDIDATE : $CANDIDATES) {
+          if ($CANDIDATE.$KEY == $RECORD.$KEY) {
+            $$$BODY
+          }
+        }
+      }
+    captures:
+      record: {meta: RECORD}
+      records: {meta: RECORDS}
+      candidate: {meta: CANDIDATE}
+      candidates: {meta: CANDIDATES}
+      key: {meta: KEY}
+    rewrite_hint: "Consider a keyed join or index for repeated matching on {key}."
+    guards:
+      - {name: join_processes_all_matching_records, check: nested_join_without_early_exit, reject: true}
+      - {name: join_reordering_preserves_semantics, check: unresolved, detail: "Duplicate handling, ordering, and memory use require review."}
+
+  - id: C3.S4.R4
+    language: javascript
+    pattern: |-
+      for (const $RECORD of $RECORDS) {
+        for (const $CANDIDATE of $CANDIDATES) {
+          if ($CANDIDATE.$KEY === $RECORD.$KEY) {
+            $$$BODY
+          }
+        }
+      }
+    captures:
+      record: {meta: RECORD}
+      records: {meta: RECORDS}
+      candidate: {meta: CANDIDATE}
+      candidates: {meta: CANDIDATES}
+      key: {meta: KEY}
+    rewrite_hint: "Consider a keyed join or index for repeated matching on {key}."
+    guards:
+      - {name: join_processes_all_matching_records, check: nested_join_without_early_exit, reject: true}
+      - {name: join_reordering_preserves_semantics, check: unresolved, detail: "Duplicate handling, ordering, and memory use require review."}
+
+  - id: C7.S3.R3
+    language: python
+    pattern: "return $FUNCTION($PARAMETER - 1) + $FUNCTION($PARAMETER - 2)"
+    captures:
+      function: {meta: FUNCTION}
+      parameter: {meta: PARAMETER}
+    rewrite_hint: "Memoize overlapping recursive subproblems or use an iterative recurrence."
+    guards:
+      - {name: recursive_calls_recompute_overlapping_inputs, check: recursive_overlapping_subproblems, function: function, parameter: parameter, reject: true}
+      - {name: memoization_cost_is_appropriate, check: unresolved, detail: "Input sizes, cache lifetime, and memory tradeoffs are not known."}
+
+  - id: C3.S7.R3
+    language: python
+    pattern: "$COLLECTION.insert(0, $VALUE)"
+    location: nearest_loop
+    captures:
+      collection: {meta: COLLECTION}
+      value: {meta: VALUE}
+    rewrite_hint: "Avoid repeated insertion at the front; append and reverse once if order permits."
+    guards:
+      - {name: front_insertion_occurs_inside_loop, check: inside_loop, reject: true}
+      - {name: reordering_preserves_iteration_dependencies, check: unresolved, detail: "Insertion order and dependencies between iterations need review."}
+
+  - id: C3.S7.R3
+    language: python
+    pattern: "$COLLECTION.pop(0)"
+    location: nearest_loop
+    captures:
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Use a queue structure with efficient front removal when FIFO behavior is required."
+    guards:
+      - {name: front_removal_occurs_inside_loop, check: inside_loop, reject: true}
+      - {name: queue_semantics_are_required, check: unresolved, detail: "Collection ordering and mutation behavior need review."}
+
+  - id: C3.S7.R3
+    language: cpp
+    pattern: "$COLLECTION.insert($COLLECTION.begin(), $VALUE)"
+    location: nearest_loop
+    captures:
+      collection: {meta: COLLECTION}
+      value: {meta: VALUE}
+    rewrite_hint: "Avoid repeated vector insertion at begin(); select a container with efficient front insertion if required."
+    guards:
+      - {name: front_insertion_occurs_inside_loop, check: inside_loop, reject: true}
+      - {name: container_reordering_preserves_behavior, check: unresolved, detail: "Container type, iterator stability, and ordering requirements need review."}
+
+  - id: C3.S7.R3
+    language: cpp
+    pattern: "$COLLECTION.erase($COLLECTION.begin())"
+    location: nearest_loop
+    captures:
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Avoid repeated vector erasure at begin(); use a queue or defer compaction if appropriate."
+    guards:
+      - {name: front_removal_occurs_inside_loop, check: inside_loop, reject: true}
+      - {name: container_reordering_preserves_behavior, check: unresolved, detail: "Container type, iterator stability, and ordering requirements need review."}
+
+  - id: C3.S7.R3
+    language: javascript
+    pattern: "$COLLECTION.unshift($VALUE)"
+    location: nearest_loop
+    captures:
+      collection: {meta: COLLECTION}
+      value: {meta: VALUE}
+    rewrite_hint: "Append in reverse order and reverse once if repeated front insertion is unnecessary."
+    guards:
+      - {name: front_insertion_occurs_inside_loop, check: inside_loop, reject: true}
+      - {name: reordering_preserves_iteration_dependencies, check: unresolved, detail: "Insertion order and dependencies between iterations need review."}
+
+  - id: C3.S7.R3
+    language: javascript
+    pattern: "$COLLECTION.shift()"
+    location: nearest_loop
+    captures:
+      collection: {meta: COLLECTION}
+    rewrite_hint: "Use an efficient queue or an index-based traversal for repeated front removal."
+    guards:
+      - {name: front_removal_occurs_inside_loop, check: inside_loop, reject: true}
+      - {name: queue_semantics_are_required, check: unresolved, detail: "Collection ordering and mutation behavior need review."}
+
+  - id: C4.S5.R1
+    language: python
+    pattern: |-
+      if isinstance($OBJECT, $TYPE):
+          $$$BODY
+    captures:
+      object: {meta: OBJECT}
+      type: {meta: TYPE}
+    rewrite_hint: "Hoist or reuse the type check when the object's type is stable across the inner work."
+    guards:
+      - {name: identical_type_check_is_repeated_in_loop, check: repeated_type_check_in_loop, object: object, reject: true}
+      - {name: object_type_is_stable_during_iteration, check: unresolved, detail: "Mutations through aliases or dynamic type changes are not fully modeled."}
+
+  - id: C4.S5.R1
+    language: javascript
+    pattern: |-
+      if ($OBJECT instanceof $TYPE) {
+        $$$BODY
+      }
+    captures:
+      object: {meta: OBJECT}
+      type: {meta: TYPE}
+    rewrite_hint: "Hoist or reuse the type check when the object's type is stable across the inner work."
+    guards:
+      - {name: identical_type_check_is_repeated_in_loop, check: repeated_type_check_in_loop, object: object, reject: true}
+      - {name: object_type_is_stable_during_iteration, check: unresolved, detail: "Mutations through aliases or dynamic type changes are not fully modeled."}
+
+  - id: C10.S1.R1
+    language: python
+    pattern: |-
+      for $ITEM in $ITERABLE:
+          $ACCUMULATOR += $ITEM
+    captures:
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      accumulator: {meta: ACCUMULATOR}
+    rewrite_hint: "Use sum({iterable}) for this simple zero-based reduction."
+    guards:
+      - {name: loop_is_a_simple_sum_reduction, check: sum_loop_reduction, accumulator: accumulator, item: item, reject: true}
+      - {name: numeric_sum_semantics_are_equivalent, check: unresolved, detail: "Floating-point precision, custom numeric types, and accumulation behavior may differ."}
+      - {name: shared_state_lifetime_is_explicit, check: unresolved, detail: "Cross-call ownership, concurrency, and intended state lifetime are not known."}
+
+  - id: C7.S2.R3
+    language: python
+    pattern: "sorted($ITERABLE)[0]"
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Use min({iterable}) if a sorted sequence is not otherwise required."
+    guards:
+      - {name: sorting_is_unnecessary, check: unresolved, detail: "Ordering requirements and empty-input exception behavior are not known."}
+
+  - id: C7.S2.R3
+    language: python
+    pattern: "sorted($ITERABLE)[-1]"
+    captures:
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Use max({iterable}) if a sorted sequence is not otherwise required."
+    guards:
+      - {name: sorting_is_unnecessary, check: unresolved, detail: "Ordering requirements and empty-input exception behavior are not known."}
+
+  - id: C7.S4.R1
+    language: python
+    pattern: "list(filter($PREDICATE, sorted($ITERABLE)))"
+    captures:
+      predicate: {meta: PREDICATE}
+      iterable: {meta: ITERABLE}
+    rewrite_hint: "Filter before sorting so rejected elements are not sorted."
+    guards:
+      - {name: filtering_before_sorting_preserves_semantics, check: unresolved, detail: "Comparison behavior, predicate effects, and required ordering are not known."}
+
+  - id: C7.S4.R3
+    language: python
+    pattern: "$RESULT = json.loads($INPUT)"
+    location: statement
+    captures:
+      result: {meta: RESULT}
+      input: {meta: INPUT}
+    rewrite_hint: "Perform the empty-input check before parsing if that preserves validation and error behavior."
+    guards:
+      - {name: cheap_empty_check_follows_parse, check: empty_input_check_follows_json_parse, variable: input, reject: true}
+      - {name: early_validation_preserves_error_contract, check: unresolved, detail: "The intended exception and validation behavior for empty input are not known."}
+
+  - id: C9.S1.R1
+    language: python
+    pattern: |-
+      for $ITEM in $ITERABLE:
+          $CURSOR.execute($SQL, ($ITEM,))
+    captures:
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      cursor: {meta: CURSOR}
+      sql: {meta: SQL}
+    rewrite_hint: "Use a batch insert API if transaction and error semantics remain equivalent."
+    requires:
+      - {check: string_fragment, meta: SQL}
+      - {check: sql_keyword, variable: sql, value: INSERT}
+    guards:
+      - {name: database_supports_batched_writes, check: unresolved, detail: "Database batch support, transaction boundaries, and required per-row behavior are not known."}
+
+  - id: C9.S1.R2
+    language: python
+    pattern: "$FILE.write($DATA)"
+    location: nearest_loop
+    captures:
+      file: {meta: FILE}
+      data: {meta: DATA}
+    rewrite_hint: "Buffer small writes and flush at an appropriate boundary if durability requirements allow."
+    guards:
+      - {name: file_like_receiver_and_buffering_requirements, check: unresolved, detail: "The receiver type, write size, and durability requirements are not known."}
+
+  - id: C9.S2.R2
+    language: python
+    pattern: "cursor.fetchall()[:$LIMIT]"
+    captures:
+      limit: {meta: LIMIT}
+    rewrite_hint: "Apply the required ordering and result limit in the database query."
+    guards:
+      - {name: query_limit_preserves_semantics, check: unresolved, detail: "Ordering and data-source support for equivalent limiting are not known."}
+
+  - id: C9.S3.R1
+    language: python
+    pattern: |-
+      for $ITEM in $ITERABLE:
+          $RESULT = $CURSOR.execute($SQL, ($ITEM,)).fetchone()
+    captures:
+      item: {meta: ITEM}
+      iterable: {meta: ITERABLE}
+      result: {meta: RESULT}
+      cursor: {meta: CURSOR}
+      sql: {meta: SQL}
+    rewrite_hint: "Fetch related records in one query or a bounded batch when relationship semantics permit."
+    requires:
+      - {check: string_fragment, meta: SQL}
+      - {check: sql_keyword, variable: sql, value: SELECT}
+    guards:
+      - {name: loop_iterates_over_prior_query_results, check: unresolved, detail: "The loop input's source and the relationship cardinality are not known."}
+
+  - id: C9.S4.R1
+    language: python
+    pattern: "$CURSOR.execute($SQL)"
+    captures:
+      cursor: {meta: CURSOR}
+      sql: {meta: SQL}
+    rewrite_hint: "Add the intended join relationship instead of forming a Cartesian product."
+    requires:
+      - {check: string_fragment, meta: SQL}
+      - {check: sql_cartesian_source, variable: sql}
+    guards:
+      - {name: cartesian_product_is_unintentional, check: unresolved, detail: "Whether the Cartesian product is intentional and its execution plan are not known."}
+
+  - id: C12.S1.R1
+    language: python
+    pattern: |-
+      for $COLUMN in range($COLUMN_COUNT):
+          for $ROW in range($ROW_COUNT):
+              $VALUE = $MATRIX[$ROW][$COLUMN]
+    captures:
+      row: {meta: ROW}
+      column: {meta: COLUMN}
+      matrix: {meta: MATRIX}
+    rewrite_hint: "Traverse row-major data with the row loop outermost when the matrix layout permits."
+    guards:
+      - {name: array_is_row_major_and_independent, check: unresolved, detail: "The matrix storage order and loop-carried dependencies are not known."}
+
+  - id: C4.S4.R1
+    language: python
+    pattern: |-
+      if $OBJECT == $CASE:
+          $STATEMENT
+    location: statement
+    captures:
+      object: {meta: OBJECT}
+      case: {meta: CASE}
+    rewrite_hint: "Combine adjacent mutually exclusive cases into an if/elif chain."
+    requires:
+      - {check: previous_if_disjoint_case}
+    guards:
+      - {name: comparison_and_branch_effects_are_equivalent, check: unresolved, detail: "Custom equality behavior and condition side effects are not known."}
+
+  - id: C4.S5.R2
+    language: python
+    pattern: |-
+      if isinstance($OBJECT, $TYPE1):
+          $$$BODY1
+      elif isinstance($OBJECT, $TYPE2):
+          $$$BODY2
+      elif isinstance($OBJECT, $TYPE3):
+          $$$BODY3
+    captures:
+      object: {meta: OBJECT}
+      first_type: {meta: TYPE1}
+      second_type: {meta: TYPE2}
+      third_type: {meta: TYPE3}
+    rewrite_hint: "Consider match/case or polymorphic dispatch for this repeated type-based selection."
+    guards:
+      - {name: dispatch_design_is_beneficial, check: unresolved, detail: "The type hierarchy, branch count in surrounding code, and dispatch cost are not known."}
+
+  - id: C4.S5.R2
+    language: javascript
+    pattern: |-
+      if ($OBJECT instanceof $TYPE1) {
+        $$$BODY1
+      } else if ($OBJECT instanceof $TYPE2) {
+        $$$BODY2
+      } else if ($OBJECT instanceof $TYPE3) {
+        $$$BODY3
+      }
+    captures:
+      object: {meta: OBJECT}
+      first_type: {meta: TYPE1}
+      second_type: {meta: TYPE2}
+      third_type: {meta: TYPE3}
+    rewrite_hint: "Consider polymorphic dispatch for this repeated type-based selection."
+    guards:
+      - {name: dispatch_design_is_beneficial, check: unresolved, detail: "The type hierarchy, branch count in surrounding code, and dispatch cost are not known."}

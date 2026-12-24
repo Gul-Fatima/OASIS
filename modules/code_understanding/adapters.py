@@ -339,7 +339,9 @@ def _build_cpp() -> LanguageAdapter:
         grammar=grammar,
         function_types=frozenset(nt.get("function_types", ["function_definition"])),
         class_types=frozenset(nt.get("class_types", ["class_specifier", "struct_specifier"])),
-        loop_types=frozenset(nt.get("loop_types", ["for_statement", "while_statement", "do_statement"])),
+        loop_types=frozenset(nt.get("loop_types", [
+            "for_statement", "for_range_loop", "while_statement", "do_statement",
+        ])),
         conditional_types=frozenset(nt.get("if_statement_types", ["if_statement"])),
         call_types=frozenset({"call_expression"}),
         data_types=frozenset({"new_expression", "new_expression", "compound_literal_expression"}),

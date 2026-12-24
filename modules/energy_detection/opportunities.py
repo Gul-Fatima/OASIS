@@ -19,7 +19,7 @@ from typing import Any
 
 from modules.code_understanding.parser import parse_code
 from modules.energy_detection.detector import detect_smells
-from modules.energy_detection.matcher import identify_issues
+from modules.energy_detection.matcher import MATCHER_LANGUAGES, identify_issues
 from modules.energy_detection.prompts import PROMPT_MANUAL_OPTIMIZATION
 
 
@@ -72,7 +72,7 @@ def collect_issues(
     issues: list[dict[str, Any]] = []
     seen: set[tuple[str | None, int | None]] = set()
 
-    if language == "python":
+    if language.lower() in MATCHER_LANGUAGES:
         for raw in identify_issues(source, filename, language)["issues"]:
             issue = _issue_from_structural(raw)
             seen.add((issue["subcategory_id"], issue["line"]))
