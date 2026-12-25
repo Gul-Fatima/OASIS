@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Disclosure, DisclosureStack } from "@/components/Disclosure";
 import { StageHeader } from "@/components/workspace/StageChrome";
-import { useWorkspace } from "@/components/workspace/WorkspaceContext";
+import { DETECTION_LANGUAGES, useWorkspace } from "@/components/workspace/WorkspaceContext";
 import {
   Alert,
   Badge,
@@ -88,6 +88,7 @@ export function ImproveView() {
   const [elapsed, setElapsed] = useState(0);
   const [log, setLog] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [matcherFailures, setMatcherFailures] = useState<{ matcher: string; error: string }[]>([]);
   const [offerPromptFallback, setOfferPromptFallback] = useState(false);
 
   const [detections, setDetections] = useState<Detection[]>(improve?.result?.detections ?? []);
@@ -152,6 +153,7 @@ export function ImproveView() {
 
     setRunning(true);
     setError(null);
+    setMatcherFailures([]);
     setOfferPromptFallback(false);
     setPercent(0);
     setElapsed(0);
@@ -200,8 +202,13 @@ export function ImproveView() {
 
             if (event.stage === "detect") {
               const found = (payload.detections as Detection[]) ?? [];
+              const failures = (payload.matcher_failures as { matcher: string; error: string }[]) ?? [];
               setDetections(found);
+              setMatcherFailures(failures);
               appendLog(`Detected ${found.length} energy smell(s)`);
+              for (const failure of failures) {
+                appendLog(`Matcher failure ${failure.matcher}: ${failure.error}`);
+              }
             }
 
             if (event.stage === "generate" && payload.candidates) {
@@ -237,6 +244,7 @@ export function ImproveView() {
             setResult(finalResult);
             setCandidates(finalResult.candidates ?? []);
             setDetections(finalResult.detections ?? []);
+            setMatcherFailures(finalResult.matcher_failures ?? []);
             setSelectedId((current) => current ?? finalResult.candidates?.[0]?.candidate_id ?? null);
             setPercent(100);
             setStatusText("Pipeline complete");
@@ -272,6 +280,7 @@ export function ImproveView() {
   }
 
   const noDetections = result?.stopped_reason === "no_detections";
+  const matcherFailed = result?.stopped_reason === "matcher_failure";
   const selected = candidates.find((candidate) => candidate.candidate_id === selectedId) ?? candidates[0] ?? null;
   const verified = candidates.filter((candidate) => candidate.correctness_status === "VERIFIED").length;
   const measured = candidates.filter((candidate) => candidate.benchmark?.status === "MEASURED").length;
@@ -298,23 +307,37 @@ export function ImproveView() {
       ) : null}
 
       <Card className="mb-5">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <label className="block lg:col-span-2">
-            <span className="mb-1.5 block text-xs font-medium text-muted">Python source file to optimize</span>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <label className="block lg:col-span-3">
+            <span className="mb-1.5 block text-xs font-medium text-muted">Source file to optimize</span>
             <input
               className={inputClass}
               value={settings.filePath}
               onChange={(event) => updateSettings({ filePath: event.target.value })}
-              placeholder="C:/projects/my-python-app/main.py"
+              placeholder="C:/projects/my-app/main.py"
               disabled={running}
             />
           </label>
 
           {scan?.scope === "project" && !settings.filePath.trim() ? (
-            <p className="text-xs leading-relaxed text-muted lg:col-span-2">
-              Project scan covers multiple files; this candidate pipeline works on one Python file per run. Add the source file you want to optimize here.
+            <p className="text-xs leading-relaxed text-muted lg:col-span-3">
+              Project scan covers multiple files; this candidate pipeline works on one source file per run. Add the source file you want to optimize here.
             </p>
           ) : null}
+
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-muted">Language</span>
+            <select
+              className={inputClass}
+              value={settings.language}
+              onChange={(event) => updateSettings({ language: event.target.value })}
+              disabled={running}
+            >
+              {DETECTION_LANGUAGES.map((item) => (
+                <option key={item.value} value={item.value}>{item.label}</option>
+              ))}
+            </select>
+          </label>
 
           <label className="block">
             <span className="mb-1.5 block text-xs font-medium text-muted">Execution command</span>
@@ -397,7 +420,7 @@ export function ImproveView() {
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-3">
               <div>
                 <p className="text-sm font-semibold text-ink">Would you like a prompt instead?</p>
-                <p className="mt-1 text-xs text-muted">Prompt Lab can prepare a copyable prompt for this Python file without running the automated pipeline.</p>
+                <p className="mt-1 text-xs text-muted">Prompt Lab can prepare a copyable prompt for this source file without running the automated pipeline.</p>
               </div>
               <div className="flex items-center gap-2">
                 <button type="button" className={buttonGhost} onClick={() => setOfferPromptFallback(false)}>No, thanks</button>
@@ -405,6 +428,16 @@ export function ImproveView() {
               </div>
             </div>
           ) : null}
+        </div>
+      ) : null}
+
+      {matcherFailures.length > 0 ? (
+        <div className="mb-5">
+          <Alert tone="warn" title="Detection matcher reported failures">
+            {matcherFailures
+              .map((failure) => `${failure.matcher}: ${failure.error}`)
+              .join(" · ")}
+          </Alert>
         </div>
       ) : null}
 
@@ -476,7 +509,15 @@ export function ImproveView() {
         />
       ) : null}
 
-      {!running && candidates.length === 0 && !noDetections ? (
+      {matcherFailed ? (
+        <EmptyState
+          icon="!"
+          title="Detection matcher failed"
+          message={result?.message ?? "The matcher did not complete. Check the matcher failure details above."}
+        />
+      ) : null}
+
+      {!running && candidates.length === 0 && !noDetections && !matcherFailed ? (
         <EmptyState
           icon="✦"
           title="No candidates yet"
@@ -821,7 +862,7 @@ function FindingsSummary({ detections }: { detections: Detection[] }) {
       <table className="w-full border-collapse text-left text-xs">
         <thead>
           <tr className="border-b border-line bg-surface-2">
-            {["Severity", "Subcategory", "Location", "Description"].map((column) => (
+            {["Severity", "Rule", "Subcategory", "Location", "Description"].map((column) => (
               <th key={column} className="whitespace-nowrap px-3 py-2 font-semibold text-muted">
                 {column}
               </th>
@@ -830,8 +871,9 @@ function FindingsSummary({ detections }: { detections: Detection[] }) {
         </thead>
         <tbody>
           {detections.map((detection, index) => (
-            <tr key={`${detection.subcategory_id}-${index}`} className="border-b border-line/50 last:border-b-0">
+            <tr key={`${detection.rule_id ?? detection.subcategory_id}-${index}`} className="border-b border-line/50 last:border-b-0">
               <td className="px-3 py-1.5 uppercase">{detection.severity}</td>
+              <td className="px-3 py-1.5 font-mono">{detection.rule_id ?? "—"}</td>
               <td className="px-3 py-1.5">{detection.subcategory_id} — {detection.subcategory_name}</td>
               <td className="px-3 py-1.5 font-mono text-muted">
                 {detection.location?.function ?? ""}

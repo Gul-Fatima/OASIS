@@ -32,7 +32,12 @@ from modules.energy_detection.matcher import (
 )
 from modules.energy_detection.rulebase import load_kb
 from modules.energy_detection.selftest import run_selftest
-from modules.energy_detection.opportunities import analyze as analyze_opportunities
+from modules.energy_detection.opportunities import (
+    analyze as analyze_opportunities,
+    collect_detections,
+    normalize_language,
+    supported_languages as detection_supported_languages,
+)
 
 from backend.routes_auth import router as auth_router
 from backend.routes_admin import router as admin_router
@@ -614,16 +619,24 @@ def detect_energy_smells(request: EnergyDetectRequest):
                 language = "python"
             print(f"  Auto-detected language: {language}")
 
-        if language != "python":
-            raise ValueError("Energy smell detection currently supports Python only.")
+        language = normalize_language(language)
+        if language not in detection_supported_languages():
+            raise ValueError(
+                f"Energy smell detection is not supported for language {language!r}. "
+                f"Supported languages: {', '.join(detection_supported_languages())}."
+            )
 
         # Parse code structure
         state = parse_code(source, path=str(file_path), language=language)
 
-        # Detect energy smells based on code patterns
-        detections = detect_smells(state, source, language)
+        # Detect with the declarative matcher plus legacy pattern rules.
+        detections, matcher_failures = collect_detections(
+            source, str(file_path), language, state=state
+        )
 
         print(f"  Detected {len(detections)} potential energy smells")
+        if matcher_failures:
+            print(f"  Matcher failures: {len(matcher_failures)}")
         print("=" * 70)
 
         return {
@@ -636,6 +649,7 @@ def detect_energy_smells(request: EnergyDetectRequest):
             "detections": detections,
             "detection_count": len(detections),
             "detection_summary": summarise_detections(detections),
+            "matcher_failures": matcher_failures,
             "taxonomy_summary": {
                 "categories_detected": list(set(d["category_id"] for d in detections)),
                 "total_categories": len(ENERGY_SMELL_CATEGORIES),
@@ -791,18 +805,30 @@ def test_rules(request: RuleTestRequest):
         raise HTTPException(status_code=400, detail="Provide source code to test.")
 
     try:
+        language = normalize_language(request.language)
+        if language == "auto":
+            manager = get_language_config_manager()
+            language = (
+                manager.detect_language_from_filename(request.path)
+                or manager.detect_language_from_content(request.source)
+                or "python"
+            )
+            language = normalize_language(language)
+
         print()
         print("=" * 70)
         print("            RULE MATCHER TEST REQUEST")
         print("=" * 70)
         print(f"Path       : {request.path}")
-        print(f"Language   : {request.language}")
+        print(f"Language   : {language}")
         print(f"Characters : {len(request.source)}")
 
-        result = identify_issues(request.source, request.path, request.language)
+        result = identify_issues(request.source, request.path, language)
         matched = sorted({issue["rule_id"] for issue in result["issues"]})
 
         print(f"Issues     : {len(result['issues'])} ({len(matched)} rule ids)")
+        if result["summary"].get("matcher_failures"):
+            print(f"Failures   : {len(result['summary']['matcher_failures'])}")
         print("=" * 70)
 
         return {

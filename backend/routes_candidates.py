@@ -31,7 +31,11 @@ from modules.candidate_generation import (
 from modules.candidate_ranking import RankWeights, rank_candidates
 from modules.code_understanding.language_config import get_language_config_manager
 from modules.code_understanding.parser import parse_code
-from modules.energy_detection.detector import detect_smells, summarise_detections
+from modules.energy_detection.detector import summarise_detections
+from modules.energy_detection.opportunities import (
+    collect_detections,
+    normalize_language,
+)
 from modules.optimization_decision import decide as decide_optimization
 from modules.optimization_decision import (
     load_decision_history,
@@ -118,18 +122,20 @@ class PipelineRequest(BaseModel):
 
 def _resolve_language(path: Path, source: str, requested: str) -> str:
     if requested and requested != "auto":
-        return requested
+        return normalize_language(requested)
 
     manager = get_language_config_manager()
-    return (
+    return normalize_language(
         manager.detect_language_from_filename(str(path))
         or manager.detect_language_from_content(source)
         or "python"
     )
 
 
-def _read_target(file_path: str, language: str) -> tuple[Path, str, str, Any, list[dict]]:
-    """Read a file, resolve its language, parse it and detect smells."""
+def _read_target(
+    file_path: str, language: str
+) -> tuple[Path, str, str, Any, list[dict], list[dict]]:
+    """Read a file, resolve its language, parse it and run both detectors."""
     path = Path(file_path)
     if not path.exists():
         raise FileNotFoundError(f"File not found: {file_path}")
@@ -137,9 +143,11 @@ def _read_target(file_path: str, language: str) -> tuple[Path, str, str, Any, li
     source = path.read_text(encoding="utf-8")
     resolved_language = _resolve_language(path, source, language)
     state = parse_code(source, path=str(path), language=resolved_language)
-    detections = detect_smells(state, source, resolved_language)
+    detections, matcher_failures = collect_detections(
+        source, str(path), resolved_language, state=state
+    )
 
-    return path, source, resolved_language, state, detections
+    return path, source, resolved_language, state, detections, matcher_failures
 
 
 def _llm_error_to_http(error: LLMError) -> HTTPException:
@@ -193,7 +201,7 @@ def llm_models() -> dict:
 def generate_candidates(request: GenerateRequest) -> dict:
     """Detect energy smells (optional) and generate optimization candidates."""
     try:
-        path, source, language, state, detections = _read_target(
+        path, source, language, state, detections, matcher_failures = _read_target(
             request.file_path, request.language
         )
     except FileNotFoundError as error:
@@ -202,6 +210,8 @@ def generate_candidates(request: GenerateRequest) -> dict:
         raise HTTPException(
             status_code=400, detail=f"Could not decode {request.file_path} as UTF-8: {error}"
         ) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
     # Pre-supplied detections take precedence, so the UI can re-generate from
     # a user-edited selection without re-running the detector.
@@ -209,13 +219,13 @@ def generate_candidates(request: GenerateRequest) -> dict:
         detections = request.detections
 
     if not detections:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "No energy smells were detected, so there is nothing to optimise. "
-                "Detection is a hypothesis — no candidate is generated without one."
-            ),
+        detail = (
+            "No energy smells were detected, so there is nothing to optimise. "
+            "Detection is a hypothesis — no candidate is generated without one."
         )
+        if matcher_failures:
+            detail += f" Matcher failures: {matcher_failures}"
+        raise HTTPException(status_code=400, detail=detail)
 
     generator = CandidateGenerator()
     if not generator.is_available:
@@ -244,6 +254,7 @@ def generate_candidates(request: GenerateRequest) -> dict:
         "model": generator.client.model,
         "detections": detections,
         "detection_summary": summarise_detections(detections),
+        "matcher_failures": matcher_failures,
         "candidates": ranked,
         "candidate_count": len(ranked),
         "note": "Predicted impact only — verify and benchmark before trusting any saving.",
@@ -416,7 +427,7 @@ def run_pipeline(request: PipelineRequest) -> StreamingResponse:
             yield _sse({"type": "progress", "stage": "detect", "percent": percent,
                         "message": "Parsing file and detecting energy smells…"})
 
-            path, source, language, state, detections = _read_target(
+            path, source, language, state, detections, matcher_failures = _read_target(
                 request.file_path, request.language
             )
             yield _sse({
@@ -426,10 +437,17 @@ def run_pipeline(request: PipelineRequest) -> StreamingResponse:
                     "language": language,
                     "detections": detections,
                     "detection_summary": summarise_detections(detections),
+                    "matcher_failures": matcher_failures,
                 },
             })
 
             if not detections:
+                stopped_reason = "matcher_failure" if matcher_failures else "no_detections"
+                message = (
+                    "No energy smells detected — nothing to optimise."
+                    if not matcher_failures
+                    else f"Detection matcher failed: {matcher_failures}"
+                )
                 yield _sse({
                     "type": "result",
                     "result": {
@@ -437,8 +455,9 @@ def run_pipeline(request: PipelineRequest) -> StreamingResponse:
                         "language": language,
                         "detections": [],
                         "candidates": [],
-                        "stopped_reason": "no_detections",
-                        "message": "No energy smells detected — nothing to optimise.",
+                        "matcher_failures": matcher_failures,
+                        "stopped_reason": stopped_reason,
+                        "message": message,
                     },
                 })
                 return
@@ -592,6 +611,7 @@ def run_pipeline(request: PipelineRequest) -> StreamingResponse:
                     "model": generator.client.model,
                     "detections": detections,
                     "detection_summary": summarise_detections(detections),
+                    "matcher_failures": matcher_failures,
                     "candidates": candidates,
                     "benchmark_ran": benchmark_service is not None,
                     "command": request.command,

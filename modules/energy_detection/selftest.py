@@ -1,14 +1,17 @@
-"""Executable examples for the rules that actually have a matcher.
+"""Executable examples for every configured rule pattern.
 
-A matcher that runs is not the same as a matcher that is correct. Each case
-below is a minimal Python snippet with an explicit expectation:
+Each case is a minimal snippet with an explicit expectation:
 
-* ``should_match=True``  — the rule must be reported for this snippet.
-* ``should_match=False`` — the rule must *not* be reported (the shape is
-  there, but a guard or an extra statement makes the rewrite unsafe).
+* ``should_match=True``  - the rule must be reported for this snippet.
+* ``should_match=False`` - the rule must not be reported (guard failure, wrong
+  shape, or an extra statement that makes the rewrite unsafe).
 
-Negative cases matter more than positive ones: they are what stops a matcher
-from firing on code it would break. Run them from the Rule Base page (``GET /api/rules/selftest``).
+Cases cover all configured rule ids and the Python, C++, and JavaScript
+patterns. Negative and edge cases matter most: they stop a matcher from firing
+on code it would break. Run them from the Rule Base page
+(``GET /api/rules/selftest``) or directly::
+
+    python -m modules.energy_detection.selftest
 """
 
 from __future__ import annotations
@@ -25,246 +28,2345 @@ class RuleCase:
     source: str
     should_match: bool
     note: str = ""
+    language: str = "python"
 
 
 RULE_CASES: tuple[RuleCase, ...] = (
     # ------------------------------------------------------------
-    # C3.S1.R1 — index-based iteration
+    # Original Python guard examples
     # ------------------------------------------------------------
     RuleCase(
-        "C3.S1.R1",
-        "index only used to subscript",
-        """\
-def firsts(items):
-    for i in range(len(items)):
-        print(items[i])
-""",
+        'C3.S1.R1',
+        'index only used to subscript',
+        'def firsts(items):\n    for i in range(len(items)):\n        print(items[i])\n',
         True,
-        "The index exists only to read items[i], so direct iteration is safe.",
+        'The index exists only to read items[i], so direct iteration is safe.',
     ),
     RuleCase(
-        "C3.S1.R1",
-        "index used for arithmetic",
-        """\
-def labels(items):
-    for i in range(len(items)):
-        print(i + 1)
-""",
+        'C3.S1.R1',
+        'index used for arithmetic',
+        'def labels(items):\n    for i in range(len(items)):\n        print(i + 1)\n',
         False,
-        "The index carries meaning of its own; replacing it would change output.",
+        'The index carries meaning of its own; replacing it would change output.',
     ),
-    # ------------------------------------------------------------
-    # C3.S1.R2 — append inside a loop
-    # ------------------------------------------------------------
     RuleCase(
-        "C3.S1.R2",
-        "loop body is only an append",
-        """\
-def squares(numbers):
-    result = []
-    for n in numbers:
-        result.append(n * n)
-    return result
-""",
+        'C3.S1.R2',
+        'loop body is only an append',
+        'def squares(numbers):\n    result = []\n    for n in numbers:\n        result.append(n * n)\n    return result\n',
         True,
-        "A single append per iteration is exactly a comprehension.",
+        'A single append per iteration is exactly a comprehension.',
     ),
     RuleCase(
-        "C3.S1.R2",
-        "append plus side effect",
-        """\
-def squares(numbers):
-    result = []
-    for n in numbers:
-        result.append(n * n)
-        print(n)
-    return result
-""",
+        'C3.S1.R2',
+        'append plus side effect',
+        'def squares(numbers):\n    result = []\n    for n in numbers:\n        result.append(n * n)\n        print(n)\n    return result\n',
         False,
-        "The body does more than append, so a comprehension would drop the print.",
+        'The body does more than append, so a comprehension would drop the print.',
     ),
-    # ------------------------------------------------------------
-    # C3.S1.R3 — dict.keys()
-    # ------------------------------------------------------------
     RuleCase(
-        "C3.S1.R3",
-        "iterate over keys()",
-        """\
-def keys_of(config):
-    keys = []
-    for key in config.keys():
-        keys.append(key)
-    return keys
-""",
+        'C3.S1.R3',
+        'iterate over keys()',
+        'def keys_of(config):\n    keys = []\n    for key in config.keys():\n        keys.append(key)\n    return keys\n',
         True,
-        "Iterating the mapping yields the same keys.",
+        'Iterating the mapping yields the same keys.',
     ),
     RuleCase(
-        "C3.S1.R3",
-        "iterate items()",
-        """\
-def pairs(config):
-    for key, value in config.items():
-        print(key, value)
-""",
+        'C3.S1.R3',
+        'iterate items()',
+        'def pairs(config):\n    for key, value in config.items():\n        print(key, value)\n',
         False,
-        "keys() is not used here, so there is nothing to simplify.",
+        'keys() is not used here, so there is nothing to simplify.',
     ),
-    # ------------------------------------------------------------
-    # C3.S1.R4 — manual max()/min()
-    # ------------------------------------------------------------
     RuleCase(
-        "C3.S1.R4",
-        "single-branch accumulator",
-        """\
-def largest(values):
-    best = values[0]
-    for value in values:
-        if value > best:
-            best = value
-    return best
-""",
+        'C3.S1.R4',
+        'single-branch accumulator',
+        'def largest(values):\n    best = values[0]\n    for value in values:\n        if value > best:\n            best = value\n    return best\n',
         True,
-        "This is max(values) written by hand.",
+        'This is max(values) written by hand.',
     ),
     RuleCase(
-        "C3.S1.R4",
-        "accumulator with an else branch",
-        """\
-def largest(values):
-    best = values[0]
-    for value in values:
-        if value > best:
-            best = value
-        else:
-            best = best
-    return best
-""",
+        'C3.S1.R4',
+        'accumulator with an else branch',
+        'def largest(values):\n    best = values[0]\n    for value in values:\n        if value > best:\n            best = value\n        else:\n            best = best\n    return best\n',
         False,
-        "The else branch means the loop is not a plain reduction.",
+        'The else branch means the loop is not a plain reduction.',
     ),
-    # ------------------------------------------------------------
-    # C3.S5.R2 — boolean scan
-    # ------------------------------------------------------------
     RuleCase(
-        "C3.S5.R2",
-        "scan returning True then False",
-        """\
-def contains_negative(values):
-    for value in values:
-        if value < 0:
-            return True
-    return False
-""",
+        'C3.S5.R2',
+        'scan returning True then False',
+        'def contains_negative(values):\n    for value in values:\n        if value < 0:\n            return True\n    return False\n',
         True,
-        "any(...) short-circuits exactly like this loop.",
+        'any(...) short-circuits exactly like this loop.',
     ),
     RuleCase(
-        "C3.S5.R2",
-        "scan returning None",
-        """\
-def contains_negative(values):
-    for value in values:
-        if value < 0:
-            return True
-    return None
-""",
+        'C3.S5.R2',
+        'scan returning None',
+        'def contains_negative(values):\n    for value in values:\n        if value < 0:\n            return True\n    return None\n',
         False,
-        "The fallback is not False, so any() would change the return value.",
+        'The fallback is not False, so any() would change the return value.',
     ),
-    # ------------------------------------------------------------
-    # C4.S8.R1 — len(x) == 0
-    # ------------------------------------------------------------
     RuleCase(
-        "C4.S8.R1",
-        "empty check with len()",
-        """\
-def first(items):
-    if len(items) == 0:
-        return None
-    return items[0]
-""",
+        'C4.S8.R1',
+        'empty check with len()',
+        'def first(items):\n    if len(items) == 0:\n        return None\n    return items[0]\n',
         True,
-        "Emptiness is what is being tested, so truthiness is equivalent.",
+        'Emptiness is what is being tested, so truthiness is equivalent.',
     ),
     RuleCase(
-        "C4.S8.R1",
-        "non-empty check",
-        """\
-def first(items):
-    if len(items) > 0:
-        return items[0]
-    return None
-""",
+        'C4.S8.R1',
+        'non-empty check',
+        'def first(items):\n    if len(items) > 0:\n        return items[0]\n    return None\n',
         True,
-        "len(x) > 0 is equivalent to truthiness, so this is the same rule.",
+        'len(x) > 0 is equivalent to truthiness, so this is the same rule.',
     ),
     RuleCase(
-        "C4.S8.R1",
-        "single-element check",
-        """\
-def only(items):
-    if len(items) == 1:
-        return items[0]
-    return None
-""",
+        'C4.S8.R1',
+        'single-element check',
+        'def only(items):\n    if len(items) == 1:\n        return items[0]\n    return None\n',
         False,
-        "len(x) == 1 is not emptiness; rewriting it to `if x:` would accept "
-        "containers with more than one element.",
+        'len(x) == 1 is not emptiness; rewriting it to `if x:` would accept containers with more than one element.',
     ),
-    # ------------------------------------------------------------
-    # C10.S4.R1 — repeated string concatenation
-    # ------------------------------------------------------------
     RuleCase(
-        "C10.S4.R1",
-        "string += inside a loop",
-        """\
-def join_words(words):
-    text = ""
-    for word in words:
-        text += " "
-    return text
-""",
+        'C10.S4.R1',
+        'string += inside a loop',
+        'def join_words(words):\n    text = ""\n    for word in words:\n        text += " "\n    return text\n',
         True,
-        "Repeated += on a string rebuilds the string every iteration.",
+        'Repeated += on a string rebuilds the string every iteration.',
     ),
     RuleCase(
-        "C10.S4.R1",
-        "numeric += inside a loop",
-        """\
-def count(numbers):
-    total = 0
-    for number in numbers:
-        total += 1
-    return total
-""",
+        'C10.S4.R1',
+        'numeric += inside a loop',
+        'def count(numbers):\n    total = 0\n    for number in numbers:\n        total += 1\n    return total\n',
         False,
-        "The accumulator is numeric, not a string.",
+        'The accumulator is numeric, not a string.',
     ),
-    # ------------------------------------------------------------
-    # C6.S3.R1 — eager list in a reducer
-    # ------------------------------------------------------------
     RuleCase(
-        "C6.S3.R1",
-        "sum over a list comprehension",
-        """\
-def sum_squares(values):
-    return sum([v * v for v in values])
-""",
+        'C6.S3.R1',
+        'sum over a list comprehension',
+        'def sum_squares(values):\n    return sum([v * v for v in values])\n',
         True,
-        "The list is built only to be consumed once.",
+        'The list is built only to be consumed once.',
     ),
     RuleCase(
-        "C6.S3.R1",
-        "sum over a generator",
-        """\
-def sum_squares(values):
-    return sum(v * v for v in values)
-""",
+        'C6.S3.R1',
+        'sum over a generator',
+        'def sum_squares(values):\n    return sum(v * v for v in values)\n',
         False,
-        "The code already uses a generator; there is no throwaway list.",
+        'The code already uses a generator; there is no throwaway list.',
+    ),
+    # ------------------------------------------------------------
+    # Positive and negative examples for the remaining configured rules
+    # ------------------------------------------------------------
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 positive 1',
+        'if False:\n    work()\n',
+        True,
+        'Positive python example for C1.S3.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 negative 1',
+        'if flag:\n    work()\n',
+        False,
+        'Negative python example for C1.S3.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 positive 2',
+        'if True:\n    work()\n',
+        True,
+        'Positive python example for C1.S3.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 negative 2',
+        'if flag:\n    work()\n',
+        False,
+        'Negative python example for C1.S3.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 positive 3',
+        'void f() { if (false) { work(); } }',
+        True,
+        'Positive cpp example for C1.S3.R1.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 negative 3',
+        'void f(bool x) { if (x) { work(); } }',
+        False,
+        'Negative cpp example for C1.S3.R1; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 positive 4',
+        'void f() { if (true) { work(); } }',
+        True,
+        'Positive cpp example for C1.S3.R1.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 negative 4',
+        'void f(bool x) { if (x) { work(); } }',
+        False,
+        'Negative cpp example for C1.S3.R1; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 positive 5',
+        'function f() { if (false) { work(); } }',
+        True,
+        'Positive javascript example for C1.S3.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 negative 5',
+        'function f(x) { if (x) { work(); } }',
+        False,
+        'Negative javascript example for C1.S3.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 positive 6',
+        'function f() { if (true) { work(); } }',
+        True,
+        'Positive javascript example for C1.S3.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S3.R1',
+        'C1.S3.R1 negative 6',
+        'function f(x) { if (x) { work(); } }',
+        False,
+        'Negative javascript example for C1.S3.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S5.R1',
+        'C1.S5.R1 positive 7',
+        '1 + 2\n',
+        True,
+        'Positive python example for C1.S5.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S5.R1',
+        'C1.S5.R1 negative 7',
+        'make_value() + 2\n',
+        False,
+        'Negative python example for C1.S5.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S5.R1',
+        'C1.S5.R1 positive 8',
+        'void f() { 1 + 2; }',
+        True,
+        'Positive cpp example for C1.S5.R1.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S5.R1',
+        'C1.S5.R1 negative 8',
+        'void f() { make_value() + 2; }',
+        False,
+        'Negative cpp example for C1.S5.R1; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S5.R1',
+        'C1.S5.R1 positive 9',
+        'function f() { 1 + 2; }',
+        True,
+        'Positive javascript example for C1.S5.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S5.R1',
+        'C1.S5.R1 negative 9',
+        'function f() { makeValue() + 2; }',
+        False,
+        'Negative javascript example for C1.S5.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S3.R1',
+        'C3.S3.R1 positive 10',
+        'void f() { for (int i = 0; i < 3; ++i) { std::regex re("abc"); } }',
+        True,
+        'Positive cpp example for C3.S3.R1.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S3.R1',
+        'C3.S3.R1 negative 10',
+        'void f() { for (int i = 0; i < 3; ++i) { std::regex re(pattern); } }',
+        False,
+        'Negative cpp example for C3.S3.R1; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S3.R1',
+        'C3.S3.R1 positive 11',
+        'function f() { for (let i = 0; i < 3; i++) { const re = new RegExp("abc"); } }',
+        True,
+        'Positive javascript example for C3.S3.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S3.R1',
+        'C3.S3.R1 negative 11',
+        'function f(pattern) { for (let i = 0; i < 3; i++) { const re = new RegExp(pattern); } }',
+        False,
+        'Negative javascript example for C3.S3.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S7.R1',
+        'C3.S7.R1 positive 12',
+        'for item in items:\n    items.remove(item)\n',
+        True,
+        'Positive python example for C3.S7.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S7.R1',
+        'C3.S7.R1 negative 12',
+        'for item in items:\n    print(item)\n',
+        False,
+        'Negative python example for C3.S7.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S8.R2',
+        'C4.S8.R2 positive 13',
+        'if left < middle and middle < right:\n    work()\n',
+        True,
+        'Positive python example for C4.S8.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S8.R2',
+        'C4.S8.R2 negative 13',
+        'if left < middle and other < right:\n    work()\n',
+        False,
+        'Negative python example for C4.S8.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S8.R2',
+        'C4.S8.R2 positive 14',
+        'if left >= middle and middle >= right:\n    work()\n',
+        True,
+        'Positive python example for C4.S8.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S8.R2',
+        'C4.S8.R2 negative 14',
+        'if left >= middle and other >= right:\n    work()\n',
+        False,
+        'Negative python example for C4.S8.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S3.R3',
+        'C6.S3.R3 positive 15',
+        'contents = open(path).read()\n',
+        True,
+        'Positive python example for C6.S3.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S3.R3',
+        'C6.S3.R3 negative 15',
+        'for line in open(path):\n    work(line)\n',
+        False,
+        'Negative python example for C6.S3.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S3.R3',
+        'C6.S3.R3 positive 16',
+        'contents = open(path).readlines()\n',
+        True,
+        'Positive python example for C6.S3.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S3.R3',
+        'C6.S3.R3 negative 16',
+        'for line in open(path):\n    work(line)\n',
+        False,
+        'Negative python example for C6.S3.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S3.R3',
+        'C6.S3.R3 positive 17',
+        'const contents = fs.readFileSync(path);\n',
+        True,
+        'Positive javascript example for C6.S3.R3.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C6.S3.R3',
+        'C6.S3.R3 negative 17',
+        'const stream = fs.createReadStream(path);\n',
+        False,
+        'Negative javascript example for C6.S3.R3; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C6.S7.R1',
+        'C6.S7.R1 positive 18',
+        'def collect(items=[]):\n    items.append(1)\n',
+        True,
+        'Positive python example for C6.S7.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S7.R1',
+        'C6.S7.R1 negative 18',
+        'def collect(items=[]):\n    return len(items)\n',
+        False,
+        'Negative python example for C6.S7.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S7.R1',
+        'C6.S7.R1 positive 19',
+        'def collect(items={}):\n    items.update({1: 2})\n',
+        True,
+        'Positive python example for C6.S7.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S7.R1',
+        'C6.S7.R1 negative 19',
+        'def collect(items={}):\n    return len(items)\n',
+        False,
+        'Negative python example for C6.S7.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S7.R1',
+        'C6.S7.R1 positive 20',
+        'def collect(items=set()):\n    items.add(1)\n',
+        True,
+        'Positive python example for C6.S7.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S7.R1',
+        'C6.S7.R1 negative 20',
+        'def collect(items=set()):\n    return len(items)\n',
+        False,
+        'Negative python example for C6.S7.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C11.S4.R1',
+        'C11.S4.R1 positive 21',
+        'async def fetch(url):\n    requests.get(url)\n',
+        True,
+        'Positive python example for C11.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C11.S4.R1',
+        'C11.S4.R1 negative 21',
+        'def fetch(url):\n    requests.get(url)\n',
+        False,
+        'Negative python example for C11.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C11.S4.R1',
+        'C11.S4.R1 positive 22',
+        'async def fetch(url):\n    urllib.request.urlopen(url)\n',
+        True,
+        'Positive python example for C11.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C11.S4.R1',
+        'C11.S4.R1 negative 22',
+        'def fetch(url):\n    urllib.request.urlopen(url)\n',
+        False,
+        'Negative python example for C11.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C11.S4.R1',
+        'C11.S4.R1 positive 23',
+        'async function load(path) { fs.readFileSync(path); }',
+        True,
+        'Positive javascript example for C11.S4.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C11.S4.R1',
+        'C11.S4.R1 negative 23',
+        'function load(path) { fs.readFileSync(path); }',
+        False,
+        'Negative javascript example for C11.S4.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C11.S4.R1',
+        'C11.S4.R1 positive 24',
+        'async function run(command) { child_process.execSync(command); }',
+        True,
+        'Positive javascript example for C11.S4.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C11.S4.R1',
+        'C11.S4.R1 negative 24',
+        'function run(command) { child_process.execSync(command); }',
+        False,
+        'Negative javascript example for C11.S4.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S1.R1',
+        'C1.S1.R1 positive 25',
+        'def f():\n    return\n    work()\n',
+        True,
+        'Positive python example for C1.S1.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S1.R1',
+        'C1.S1.R1 negative 25',
+        'def f():\n    return\n',
+        False,
+        'Negative python example for C1.S1.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S1.R1',
+        'C1.S1.R1 positive 26',
+        'int f() { return 1; work(); }',
+        True,
+        'Positive cpp example for C1.S1.R1.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S1.R1',
+        'C1.S1.R1 negative 26',
+        'int f() { return 1; }',
+        False,
+        'Negative cpp example for C1.S1.R1; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S1.R1',
+        'C1.S1.R1 positive 27',
+        'function f() { return 1; work(); }',
+        True,
+        'Positive javascript example for C1.S1.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S1.R1',
+        'C1.S1.R1 negative 27',
+        'function f() { return 1; }',
+        False,
+        'Negative javascript example for C1.S1.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S3.R2',
+        'C1.S3.R2 positive 28',
+        'if first:\n    work()\nelif second:\n    work()\n',
+        True,
+        'Positive python example for C1.S3.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S3.R2',
+        'C1.S3.R2 negative 28',
+        'if first:\n    work()\nelif second:\n    other()\n',
+        False,
+        'Negative python example for C1.S3.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S5.R3',
+        'C1.S5.R3 positive 29',
+        '"value".lower()\n',
+        True,
+        'Positive python example for C1.S5.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S5.R3',
+        'C1.S5.R3 negative 29',
+        'result = "value".lower()\n',
+        False,
+        'Negative python example for C1.S5.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S5.R3',
+        'C1.S5.R3 positive 30',
+        '"value".toLowerCase();',
+        True,
+        'Positive javascript example for C1.S5.R3.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S5.R3',
+        'C1.S5.R3 negative 30',
+        'const result = "value".toLowerCase();',
+        False,
+        'Negative javascript example for C1.S5.R3; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S3.R2',
+        'C3.S3.R2 positive 31',
+        'for item in items:\n    temporary = []\n',
+        True,
+        'Positive python example for C3.S3.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S3.R2',
+        'C3.S3.R2 negative 31',
+        'temporary = []\nfor item in items:\n    use(temporary)\n',
+        False,
+        'Negative python example for C3.S3.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S3.R3',
+        'C3.S3.R3 positive 32',
+        'for item in items:\n    def helper():\n        return item\n',
+        True,
+        'Positive python example for C3.S3.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S3.R3',
+        'C3.S3.R3 negative 32',
+        'def helper():\n    return 1\n',
+        False,
+        'Negative python example for C3.S3.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S3.R4',
+        'C3.S3.R4 positive 33',
+        'for path in paths:\n    with open(path) as handle:\n        consume(handle)\n',
+        True,
+        'Positive python example for C3.S3.R4.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S3.R4',
+        'C3.S3.R4 negative 33',
+        'with open(path) as handle:\n    consume(handle)\n',
+        False,
+        'Negative python example for C3.S3.R4; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S6.R2',
+        'C3.S6.R2 positive 34',
+        'value = min(sorted(values))\n',
+        True,
+        'Positive python example for C3.S6.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S6.R2',
+        'C3.S6.R2 negative 34',
+        'value = min(values)\n',
+        False,
+        'Negative python example for C3.S6.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S8.R3',
+        'C4.S8.R3 positive 35',
+        'if 0.1 == value:\n    work()\n',
+        True,
+        'Positive python example for C4.S8.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S8.R3',
+        'C4.S8.R3 negative 35',
+        'if 1 == value:\n    work()\n',
+        False,
+        'Negative python example for C4.S8.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S8.R3',
+        'C4.S8.R3 positive 36',
+        'void f(double value) { if (0.1 == value) { work(); } }',
+        True,
+        'Positive cpp example for C4.S8.R3.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C4.S8.R3',
+        'C4.S8.R3 negative 36',
+        'void f(int value) { if (1 == value) { work(); } }',
+        False,
+        'Negative cpp example for C4.S8.R3; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C4.S8.R3',
+        'C4.S8.R3 positive 37',
+        'if (0.1 == value) { work(); }',
+        True,
+        'Positive javascript example for C4.S8.R3.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C4.S8.R3',
+        'C4.S8.R3 negative 37',
+        'if (1 == value) { work(); }',
+        False,
+        'Negative javascript example for C4.S8.R3; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C6.S3.R2',
+        'C6.S3.R2 positive 38',
+        'result = sum(list(values))\n',
+        True,
+        'Positive python example for C6.S3.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S3.R2',
+        'C6.S3.R2 negative 38',
+        'result = sum(values)\n',
+        False,
+        'Negative python example for C6.S3.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C2.S1.R1',
+        'C2.S1.R1 positive 39',
+        'def load(value):\n    return fetch(value)\n',
+        True,
+        'Positive python example for C2.S1.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C2.S1.R1',
+        'C2.S1.R1 negative 39',
+        'def load(value):\n    log(value)\n    return fetch(value)\n',
+        False,
+        'Negative python example for C2.S1.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C2.S1.R1',
+        'C2.S1.R1 positive 40',
+        'def load():\n    return fetch()\n',
+        True,
+        'Positive python example for C2.S1.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C2.S1.R1',
+        'C2.S1.R1 negative 40',
+        'def load():\n    log()\n    return fetch()\n',
+        False,
+        'Negative python example for C2.S1.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C2.S1.R1',
+        'C2.S1.R1 positive 41',
+        'int load(int value) { return fetch(value); }',
+        True,
+        'Positive cpp example for C2.S1.R1.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C2.S1.R1',
+        'C2.S1.R1 negative 41',
+        'int load(int value) { log(value); return fetch(value); }',
+        False,
+        'Negative cpp example for C2.S1.R1; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C2.S1.R1',
+        'C2.S1.R1 positive 42',
+        'function load(value) { return fetch(value); }',
+        True,
+        'Positive javascript example for C2.S1.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C2.S1.R1',
+        'C2.S1.R1 negative 42',
+        'function load(value) { log(value); return fetch(value); }',
+        False,
+        'Negative javascript example for C2.S1.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S2.R1',
+        'C1.S2.R1 positive 43',
+        'value = 1\nvalue = 2\nprint(value)\n',
+        True,
+        'Positive python example for C1.S2.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S2.R1',
+        'C1.S2.R1 negative 43',
+        'value = 1\nprint(value)\nvalue = 2\n',
+        False,
+        'Negative python example for C1.S2.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S3.R3',
+        'C1.S3.R3 positive 44',
+        'while ready:\n    if ready:\n        work()\n',
+        True,
+        'Positive python example for C1.S3.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S3.R3',
+        'C1.S3.R3 negative 44',
+        'while ready:\n    if done:\n        work()\n',
+        False,
+        'Negative python example for C1.S3.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S5.R2',
+        'C1.S5.R2 positive 45',
+        '[1, 2, 3]\n',
+        True,
+        'Positive python example for C1.S5.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S5.R2',
+        'C1.S5.R2 negative 45',
+        'values = [1, 2, 3]\n',
+        False,
+        'Negative python example for C1.S5.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S5.R2',
+        'C1.S5.R2 positive 46',
+        '[1, 2, 3];',
+        True,
+        'Positive javascript example for C1.S5.R2.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S5.R2',
+        'C1.S5.R2 negative 46',
+        'const values = [1, 2, 3];',
+        False,
+        'Negative javascript example for C1.S5.R2; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S2.R3',
+        'C3.S2.R3 positive 47',
+        "for item in items:\n    mode = os.getenv('MODE')\n",
+        True,
+        'Positive python example for C3.S2.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R3',
+        'C3.S2.R3 negative 47',
+        "mode = os.getenv('MODE')\nfor item in items:\n    use(mode)\n",
+        False,
+        'Negative python example for C3.S2.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R3',
+        'C3.S2.R3 positive 48',
+        'void f(std::vector<int>& items) { for (int x : items) { auto mode = std::getenv("MODE"); } }',
+        True,
+        'Positive cpp example for C3.S2.R3.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S2.R3',
+        'C3.S2.R3 negative 48',
+        'void f(std::vector<int>& items) { auto mode = std::getenv("MODE"); for (int x : items) { use(mode); } }',
+        False,
+        'Negative cpp example for C3.S2.R3; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S2.R3',
+        'C3.S2.R3 positive 49',
+        'for (const item of items) { const mode = process.env.MODE; }',
+        True,
+        'Positive javascript example for C3.S2.R3.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S2.R3',
+        'C3.S2.R3 negative 49',
+        'const mode = process.env.MODE; for (const item of items) { use(mode); }',
+        False,
+        'Negative javascript example for C3.S2.R3; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S6.R1',
+        'C3.S6.R1 positive 50',
+        'result = list(values)[:3]\n',
+        True,
+        'Positive python example for C3.S6.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S6.R1',
+        'C3.S6.R1 negative 50',
+        'result = list(values)\n',
+        False,
+        'Negative python example for C3.S6.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S6.R1',
+        'C3.S6.R1 positive 51',
+        'const first = Array.from(values).slice(0, 3);',
+        True,
+        'Positive javascript example for C3.S6.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S6.R1',
+        'C3.S6.R1 negative 51',
+        'const all = Array.from(values);',
+        False,
+        'Negative javascript example for C3.S6.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S6.R4',
+        'C3.S6.R4 positive 52',
+        'top = sorted(values)[:3]\n',
+        True,
+        'Positive python example for C3.S6.R4.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S6.R4',
+        'C3.S6.R4 negative 52',
+        'top = sorted(values)\n',
+        False,
+        'Negative python example for C3.S6.R4; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R1',
+        'C3.S2.R1 positive 53',
+        'while index < len(items):\n    use(items[index])\n    index += 1\n',
+        True,
+        'Positive python example for C3.S2.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R1',
+        'C3.S2.R1 negative 53',
+        'while index < len(items):\n    items.append(index)\n    index += 1\n',
+        False,
+        'Negative python example for C3.S2.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S5.R1',
+        'C3.S5.R1 positive 54',
+        'for item in items:\n    if item == target:\n        result = item\n',
+        True,
+        'Positive python example for C3.S5.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S5.R1',
+        'C3.S5.R1 negative 54',
+        'for item in items:\n    if item == target:\n        result = item\n        break\n',
+        False,
+        'Negative python example for C3.S5.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S4.R1',
+        'C3.S4.R1 positive 55',
+        'allowed = [1, 2, 3, 4]\nfor row in rows:\n    for value in row:\n        if value in allowed:\n            use(value)\n',
+        True,
+        'Positive python example for C3.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S4.R1',
+        'C3.S4.R1 negative 55',
+        'allowed = {1, 2, 3, 4}\nfor row in rows:\n    for value in row:\n        if value in allowed:\n            use(value)\n',
+        False,
+        'Negative python example for C3.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S4.R3',
+        'C3.S4.R3 positive 56',
+        'items = [1, 2, 3, 4]\nfor left in range(len(items)):\n    for right in range(len(items)):\n        if items[left] == items[right]:\n            use(left, right)\n',
+        True,
+        'Positive python example for C3.S4.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S4.R3',
+        'C3.S4.R3 negative 56',
+        'items = [1, 2, 3, 4]\nfor left in range(len(items)):\n    for right in range(len(items)):\n        if items[left] < items[right]:\n            use(left, right)\n',
+        False,
+        'Negative python example for C3.S4.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S6.R3',
+        'C3.S6.R3 positive 57',
+        'selected = list(filter(valid, cursor.fetchall()))\n',
+        True,
+        'Positive python example for C3.S6.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S6.R3',
+        'C3.S6.R3 negative 57',
+        'selected = list(filter(valid, rows))\n',
+        False,
+        'Negative python example for C3.S6.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S1.R2',
+        'C4.S1.R2 positive 58',
+        'if (left is None) & (right is None):\n    work()\n',
+        True,
+        'Positive python example for C4.S1.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S1.R2',
+        'C4.S1.R2 negative 58',
+        'if (left is None) and (right is None):\n    work()\n',
+        False,
+        'Negative python example for C4.S1.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S2.R3',
+        'C4.S2.R3 positive 59',
+        'if ready:\n    first()\nelif ready:\n    second()\n',
+        True,
+        'Positive python example for C4.S2.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S2.R3',
+        'C4.S2.R3 negative 59',
+        'if ready:\n    first()\nelif done:\n    second()\n',
+        False,
+        'Negative python example for C4.S2.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S3.R1',
+        'C4.S3.R1 positive 60',
+        'if first:\n    if second:\n        if third:\n            work()\n',
+        True,
+        'Positive python example for C4.S3.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S3.R1',
+        'C4.S3.R1 negative 60',
+        'if first:\n    if second:\n        work()\n',
+        False,
+        'Negative python example for C4.S3.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S3.R1',
+        'C4.S3.R1 positive 61',
+        'void f(bool a, bool b, bool c) { if (a) { if (b) { if (c) { work(); } } } }',
+        True,
+        'Positive cpp example for C4.S3.R1.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C4.S3.R1',
+        'C4.S3.R1 negative 61',
+        'void f(bool a, bool b) { if (a) { if (b) { work(); } } }',
+        False,
+        'Negative cpp example for C4.S3.R1; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C4.S3.R1',
+        'C4.S3.R1 positive 62',
+        'function f(a, b, c) { if (a) { if (b) { if (c) { work(); } } } }',
+        True,
+        'Positive javascript example for C4.S3.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C4.S3.R1',
+        'C4.S3.R1 negative 62',
+        'function f(a, b) { if (a) { if (b) { work(); } } }',
+        False,
+        'Negative javascript example for C4.S3.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C4.S4.R2',
+        'C4.S4.R2 positive 63',
+        'if kind == "a":\n    first()\nelif kind == "b":\n    second()\n',
+        True,
+        'Positive python example for C4.S4.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S4.R2',
+        'C4.S4.R2 negative 63',
+        'if kind == "a":\n    first()\nelif kind == "a":\n    second()\n',
+        False,
+        'Negative python example for C4.S4.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S2.R1',
+        'C6.S2.R1 positive 64',
+        'for item in list(items):\n    use(item)\n',
+        True,
+        'Positive python example for C6.S2.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S2.R1',
+        'C6.S2.R1 negative 64',
+        'for item in items:\n    use(item)\n',
+        False,
+        'Negative python example for C6.S2.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S2.R2',
+        'C6.S2.R2 positive 65',
+        'result = list(list(items))\n',
+        True,
+        'Positive python example for C6.S2.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S2.R2',
+        'C6.S2.R2 negative 65',
+        'result = list(items)\n',
+        False,
+        'Negative python example for C6.S2.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S5.R3',
+        'C6.S5.R3 positive 66',
+        'for item in items:\n    buffer = bytearray()\n',
+        True,
+        'Positive python example for C6.S5.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S5.R3',
+        'C6.S5.R3 negative 66',
+        'buffer = bytearray()\nfor item in items:\n    use(buffer)\n',
+        False,
+        'Negative python example for C6.S5.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S5.R3',
+        'C6.S5.R3 positive 67',
+        'for (const item of items) { const buffer = Buffer.alloc(1024); }',
+        True,
+        'Positive javascript example for C6.S5.R3.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C6.S5.R3',
+        'C6.S5.R3 negative 67',
+        'const buffer = Buffer.alloc(1024); for (const item of items) { use(buffer); }',
+        False,
+        'Negative javascript example for C6.S5.R3; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C6.S5.R3',
+        'C6.S5.R3 positive 68',
+        'for (const item of items) { const buffer = Buffer.allocUnsafe(1024); }',
+        True,
+        'Positive javascript example for C6.S5.R3.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C6.S5.R3',
+        'C6.S5.R3 negative 68',
+        'const buffer = Buffer.allocUnsafe(1024); for (const item of items) { use(buffer); }',
+        False,
+        'Negative javascript example for C6.S5.R3; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C6.S6.R3',
+        'C6.S6.R3 positive 69',
+        'for path in paths:\n    handle = open(path)\n    use(handle)\n',
+        True,
+        'Positive python example for C6.S6.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S6.R3',
+        'C6.S6.R3 negative 69',
+        'for path in paths:\n    handle = open(path)\n    handle.close()\n',
+        False,
+        'Negative python example for C6.S6.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S7.R2',
+        'C6.S7.R2 positive 70',
+        'cache = []\ndef add(item):\n    global cache\n    cache.append(item)\n',
+        True,
+        'Positive python example for C6.S7.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S7.R2',
+        'C6.S7.R2 negative 70',
+        'cache = []\ndef read():\n    global cache\n    return cache\n',
+        False,
+        'Negative python example for C6.S7.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S2.R3',
+        'C7.S2.R3 positive 71',
+        'largest = sorted(values)[-1]\n',
+        True,
+        'Positive python example for C7.S2.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S2.R3',
+        'C7.S2.R3 negative 71',
+        'largest = max(values)\n',
+        False,
+        'Negative python example for C7.S2.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S2.R3',
+        'C7.S2.R3 positive 72',
+        'smallest = sorted(values)[0]\n',
+        True,
+        'Positive python example for C7.S2.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S2.R3',
+        'C7.S2.R3 negative 72',
+        'smallest = min(values)\n',
+        False,
+        'Negative python example for C7.S2.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S4.R1',
+        'C7.S4.R1 positive 73',
+        'selected = list(filter(valid, sorted(values)))\n',
+        True,
+        'Positive python example for C7.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S4.R1',
+        'C7.S4.R1 negative 73',
+        'selected = sorted(filter(valid, values))\n',
+        False,
+        'Negative python example for C7.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S4.R3',
+        'C7.S4.R3 positive 74',
+        'def parse(text):\n    result = json.loads(text)\n    if not text:\n        return None\n    return result\n',
+        True,
+        'Positive python example for C7.S4.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S4.R3',
+        'C7.S4.R3 negative 74',
+        'def parse(text):\n    if not text:\n        return None\n    result = json.loads(text)\n    return result\n',
+        False,
+        'Negative python example for C7.S4.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C9.S1.R1',
+        'C9.S1.R1 positive 75',
+        'for item in items:\n    cursor.execute("INSERT INTO t(v) VALUES (?)", (item,))\n',
+        True,
+        'Positive python example for C9.S1.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C9.S1.R1',
+        'C9.S1.R1 negative 75',
+        'for item in items:\n    cursor.execute("UPDATE t SET v = ?", (item,))\n',
+        False,
+        'Negative python example for C9.S1.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C9.S1.R2',
+        'C9.S1.R2 positive 76',
+        'for chunk in chunks:\n    file.write(chunk)\n',
+        True,
+        'Positive python example for C9.S1.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C9.S1.R2',
+        'C9.S1.R2 negative 76',
+        'file.write(data)\nfor chunk in chunks:\n    use(chunk)\n',
+        False,
+        'Negative python example for C9.S1.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C9.S2.R2',
+        'C9.S2.R2 positive 77',
+        'rows = cursor.fetchall()[:10]\n',
+        True,
+        'Positive python example for C9.S2.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C9.S2.R2',
+        'C9.S2.R2 negative 77',
+        'rows = cursor.fetchmany(10)\n',
+        False,
+        'Negative python example for C9.S2.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C9.S3.R1',
+        'C9.S3.R1 positive 78',
+        'for item in items:\n    result = cursor.execute("SELECT name FROM t WHERE id = ?", (item,)).fetchone()\n',
+        True,
+        'Positive python example for C9.S3.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C9.S3.R1',
+        'C9.S3.R1 negative 78',
+        'for item in items:\n    result = cursor.execute("UPDATE t SET id = ?", (item,)).fetchone()\n',
+        False,
+        'Negative python example for C9.S3.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C9.S4.R1',
+        'C9.S4.R1 positive 79',
+        'cursor.execute("SELECT * FROM users, orders")\n',
+        True,
+        'Positive python example for C9.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C9.S4.R1',
+        'C9.S4.R1 negative 79',
+        'cursor.execute("SELECT * FROM users JOIN orders ON users.id = orders.user_id")\n',
+        False,
+        'Negative python example for C9.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C12.S1.R1',
+        'C12.S1.R1 positive 80',
+        'for column in range(columns):\n    for row in range(rows):\n        value = matrix[row][column]\n',
+        True,
+        'Positive python example for C12.S1.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C12.S1.R1',
+        'C12.S1.R1 negative 80',
+        'for row in range(rows):\n    for column in range(columns):\n        value = matrix[row][column]\n',
+        False,
+        'Negative python example for C12.S1.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S4.R1',
+        'C4.S4.R1 positive 81',
+        'if kind == "a":\n    first()\nif kind == "b":\n    second()\n',
+        True,
+        'Positive python example for C4.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S4.R1',
+        'C4.S4.R1 negative 81',
+        'if kind == "a":\n    first()\nif kind == "a":\n    second()\n',
+        False,
+        'Negative python example for C4.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S5.R2',
+        'C4.S5.R2 positive 82',
+        'if isinstance(value, A):\n    a()\nelif isinstance(value, B):\n    b()\nelif isinstance(value, C):\n    c()\n',
+        True,
+        'Positive python example for C4.S5.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S5.R2',
+        'C4.S5.R2 negative 82',
+        'if isinstance(value, A):\n    a()\nelif isinstance(value, B):\n    b()\n',
+        False,
+        'Negative python example for C4.S5.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S5.R2',
+        'C4.S5.R2 positive 83',
+        'if (value instanceof A) { a(); } else if (value instanceof B) { b(); } else if (value instanceof C) { c(); }',
+        True,
+        'Positive javascript example for C4.S5.R2.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C4.S5.R2',
+        'C4.S5.R2 negative 83',
+        'if (value instanceof A) { a(); } else if (value instanceof B) { b(); }',
+        False,
+        'Negative javascript example for C4.S5.R2; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S4.R1',
+        'C1.S4.R1 positive 84',
+        'total = value + value\n',
+        True,
+        'Positive python example for C1.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S4.R1',
+        'C1.S4.R1 negative 84',
+        'total = value + other\n',
+        False,
+        'Negative python example for C1.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S4.R1',
+        'C1.S4.R1 positive 85',
+        'int total = value + value;',
+        True,
+        'Positive cpp example for C1.S4.R1.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S4.R1',
+        'C1.S4.R1 negative 85',
+        'int total = value + other;',
+        False,
+        'Negative cpp example for C1.S4.R1; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S4.R1',
+        'C1.S4.R1 positive 86',
+        'const total = value + value;',
+        True,
+        'Positive javascript example for C1.S4.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S4.R1',
+        'C1.S4.R1 negative 86',
+        'const total = value + other;',
+        False,
+        'Negative javascript example for C1.S4.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S7.R1',
+        'C1.S7.R1 positive 87',
+        'def combine(left, right):\n    result = left + right\n    return result\n',
+        True,
+        'Positive python example for C1.S7.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S7.R1',
+        'C1.S7.R1 negative 87',
+        'def combine(left, right):\n    result = left\n    return result\n',
+        False,
+        'Negative python example for C1.S7.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S7.R1',
+        'C1.S7.R1 positive 88',
+        'def combine(left, right):\n    result = left + right\n    return result\n',
+        True,
+        'Positive python example for C1.S7.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S7.R1',
+        'C1.S7.R1 negative 88',
+        'def combine(left, right):\n    result = left + right\n    log(result)\n    return result\n',
+        False,
+        'Negative python example for C1.S7.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R2',
+        'C3.S2.R2 positive 89',
+        'for row in rows:\n    ordered = sorted(config)\n',
+        True,
+        'Positive python example for C3.S2.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R2',
+        'C3.S2.R2 negative 89',
+        'ordered = sorted(config)\n',
+        False,
+        'Negative python example for C3.S2.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R2',
+        'C3.S2.R2 positive 90',
+        'for row in rows:\n    ordered = sorted(config)\n',
+        True,
+        'Positive python example for C3.S2.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R2',
+        'C3.S2.R2 negative 90',
+        'for row in rows:\n    config.append(row)\n    ordered = sorted(config)\n',
+        False,
+        'Negative python example for C3.S2.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R4',
+        'C3.S2.R4 positive 91',
+        'for left in items:\n    first(left)\nfor right in items:\n    second(right)\n',
+        True,
+        'Positive python example for C3.S2.R4.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R4',
+        'C3.S2.R4 negative 91',
+        'for left in items:\n    first(left)\nfor right in other:\n    second(right)\n',
+        False,
+        'Negative python example for C3.S2.R4; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S2.R4',
+        'C3.S2.R4 positive 92',
+        'void f() { for (auto left : items) { first(left); } for (auto right : items) { second(right); } }',
+        True,
+        'Positive cpp example for C3.S2.R4.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S2.R4',
+        'C3.S2.R4 negative 92',
+        'void f() { for (auto left : items) { first(left); } for (auto right : other) { second(right); } }',
+        False,
+        'Negative cpp example for C3.S2.R4; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S2.R4',
+        'C3.S2.R4 positive 93',
+        'function f() { for (const left of items) { first(left); } for (const right of items) { second(right); } }',
+        True,
+        'Positive javascript example for C3.S2.R4.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S2.R4',
+        'C3.S2.R4 negative 93',
+        'function f() { for (const left of items) { first(left); } for (const right of other) { second(right); } }',
+        False,
+        'Negative javascript example for C3.S2.R4; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S1.R3',
+        'C1.S1.R3 positive 94',
+        'def f(flag):\n    if flag:\n        return 1\n    else:\n        return 1\n',
+        True,
+        'Positive python example for C1.S1.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S1.R3',
+        'C1.S1.R3 negative 94',
+        'def f(flag):\n    if flag:\n        return 1\n    else:\n        return 2\n',
+        False,
+        'Negative python example for C1.S1.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S1.R3',
+        'C1.S1.R3 positive 95',
+        'int f(bool flag) { if (flag) { return 1; } else { return 1; } }',
+        True,
+        'Positive cpp example for C1.S1.R3.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S1.R3',
+        'C1.S1.R3 negative 95',
+        'int f(bool flag) { if (flag) { return 1; } else { return 2; } }',
+        False,
+        'Negative cpp example for C1.S1.R3; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C1.S1.R3',
+        'C1.S1.R3 positive 96',
+        'function f(flag) { if (flag) { return 1; } else { return 1; } }',
+        True,
+        'Positive javascript example for C1.S1.R3.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S1.R3',
+        'C1.S1.R3 negative 96',
+        'function f(flag) { if (flag) { return 1; } else { return 2; } }',
+        False,
+        'Negative javascript example for C1.S1.R3; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C1.S1.R3',
+        'C1.S1.R3 positive 97',
+        'if flag:\n    return 1\nelse:\n    return 1\n',
+        True,
+        'Positive python example for C1.S1.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S1.R3',
+        'C1.S1.R3 negative 97',
+        'if check():\n    return 1\nelse:\n    return 1\n',
+        False,
+        'Negative python example for C1.S1.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S6.R1',
+        'C1.S6.R1 positive 98',
+        'value = 0\nwork()\nvalue = 2\n',
+        True,
+        'Positive python example for C1.S6.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C1.S6.R1',
+        'C1.S6.R1 negative 98',
+        'value = 0\nprint(value)\nvalue = 2\n',
+        False,
+        'Negative python example for C1.S6.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C2.S2.R1',
+        'C2.S2.R1 positive 99',
+        'class Service:\n    def normalize(self, value):\n        return abs(value)\n',
+        True,
+        'Positive python example for C2.S2.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C2.S2.R1',
+        'C2.S2.R1 negative 99',
+        'class Service:\n    def normalize(self, value):\n        return self.factor * value\n',
+        False,
+        'Negative python example for C2.S2.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S4.R2',
+        'C3.S4.R2 positive 100',
+        'for record in records:\n    for candidate in candidates:\n        if candidate.id == record.id:\n            break\n',
+        True,
+        'Positive python example for C3.S4.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S4.R2',
+        'C3.S4.R2 negative 100',
+        'for record in records:\n    for candidate in candidates:\n        if candidate.id == record.name:\n            break\n',
+        False,
+        'Negative python example for C3.S4.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S4.R2',
+        'C3.S4.R2 positive 101',
+        'void f() { for (auto record : records) { for (auto candidate : candidates) { if (candidate.id == record.id) { break; } } } }',
+        True,
+        'Positive cpp example for C3.S4.R2.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S4.R2',
+        'C3.S4.R2 negative 101',
+        'void f() { for (auto record : records) { for (auto candidate : candidates) { if (candidate.id == record.name) { break; } } } }',
+        False,
+        'Negative cpp example for C3.S4.R2; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S4.R2',
+        'C3.S4.R2 positive 102',
+        'for (const record of records) { for (const candidate of candidates) { if (candidate.id === record.id) { break; } } }',
+        True,
+        'Positive javascript example for C3.S4.R2.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S4.R2',
+        'C3.S4.R2 negative 102',
+        'for (const record of records) { for (const candidate of candidates) { if (candidate.id === record.name) { break; } } }',
+        False,
+        'Negative javascript example for C3.S4.R2; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S4.R4',
+        'C3.S4.R4 positive 103',
+        'for record in records:\n    for candidate in candidates:\n        if candidate.id == record.id:\n            process(record, candidate)\n',
+        True,
+        'Positive python example for C3.S4.R4.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S4.R4',
+        'C3.S4.R4 negative 103',
+        'for record in records:\n    for candidate in candidates:\n        if candidate.id == record.name:\n            process(record, candidate)\n',
+        False,
+        'Negative python example for C3.S4.R4; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S4.R4',
+        'C3.S4.R4 positive 104',
+        'void f() { for (auto record : records) { for (auto candidate : candidates) { if (candidate.id == record.id) { process(record, candidate); } } } }',
+        True,
+        'Positive cpp example for C3.S4.R4.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S4.R4',
+        'C3.S4.R4 negative 104',
+        'void f() { for (auto record : records) { for (auto candidate : candidates) { if (candidate.id == record.name) { process(record, candidate); } } } }',
+        False,
+        'Negative cpp example for C3.S4.R4; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S4.R4',
+        'C3.S4.R4 positive 105',
+        'for (const record of records) { for (const candidate of candidates) { if (candidate.id === record.id) { process(record, candidate); } } }',
+        True,
+        'Positive javascript example for C3.S4.R4.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S4.R4',
+        'C3.S4.R4 negative 105',
+        'for (const record of records) { for (const candidate of candidates) { if (candidate.id === record.name) { process(record, candidate); } } }',
+        False,
+        'Negative javascript example for C3.S4.R4; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C5.S4.R1',
+        'C5.S4.R1 positive 106',
+        'result = sum([item * 2 for item in values])\n',
+        True,
+        'Positive python example for C5.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C5.S4.R1',
+        'C5.S4.R1 negative 106',
+        'result = sum([1, 2, 3])\n',
+        False,
+        'Negative python example for C5.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C5.S4.R1',
+        'C5.S4.R1 positive 107',
+        'result = any([item for item in values])\n',
+        True,
+        'Positive python example for C5.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C5.S4.R1',
+        'C5.S4.R1 negative 107',
+        'result = any([True, False])\n',
+        False,
+        'Negative python example for C5.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C5.S4.R1',
+        'C5.S4.R1 positive 108',
+        'result = all([item for item in values])\n',
+        True,
+        'Positive python example for C5.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C5.S4.R1',
+        'C5.S4.R1 negative 108',
+        'result = all([True, False])\n',
+        False,
+        'Negative python example for C5.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C5.S4.R1',
+        'C5.S4.R1 positive 109',
+        'result = min([item for item in values])\n',
+        True,
+        'Positive python example for C5.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C5.S4.R1',
+        'C5.S4.R1 negative 109',
+        'result = min([1, 2, 3])\n',
+        False,
+        'Negative python example for C5.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C5.S4.R1',
+        'C5.S4.R1 positive 110',
+        'result = max([item for item in values])\n',
+        True,
+        'Positive python example for C5.S4.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C5.S4.R1',
+        'C5.S4.R1 negative 110',
+        'result = max([1, 2, 3])\n',
+        False,
+        'Negative python example for C5.S4.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S6.R1',
+        'C6.S6.R1 positive 111',
+        'def load(path):\n    handle = open(path)\n    data = handle.read()\n    return data\n',
+        True,
+        'Positive python example for C6.S6.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S6.R1',
+        'C6.S6.R1 negative 111',
+        'def load(path):\n    with open(path) as handle:\n        return handle.read()\n',
+        False,
+        'Negative python example for C6.S6.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S6.R1',
+        'C6.S6.R1 positive 112',
+        'def load(path):\n    handle = open(path)\n    data = handle.read()\n    return data\n',
+        True,
+        'Positive python example for C6.S6.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S6.R1',
+        'C6.S6.R1 negative 112',
+        'def load(path):\n    handle = open(path)\n    data = handle.read()\n    handle.close()\n    return data\n',
+        False,
+        'Negative python example for C6.S6.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S3.R1',
+        'C7.S3.R1 positive 113',
+        'def total(items):\n    if not items:\n        return 0\n    return items[0] + total(items[1:])\n',
+        True,
+        'Positive python example for C7.S3.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S3.R1',
+        'C7.S3.R1 negative 113',
+        'def total(items):\n    return items[0] + total(items[1:])\n',
+        False,
+        'Negative python example for C7.S3.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S3.R1',
+        'C7.S3.R1 positive 114',
+        'def total(items):\n    if not items:\n        return 0\n    return items[0] + total(items[1:])\n',
+        True,
+        'Positive python example for C7.S3.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S3.R1',
+        'C7.S3.R1 negative 114',
+        'def total(items):\n    if not items:\n        return 0\n    return items[0] + process(items[1:])\n',
+        False,
+        'Negative python example for C7.S3.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S1.R3',
+        'C6.S1.R3 positive 115',
+        'class Point:\n    def __init__(self, x, y):\n        self.x = x\n        self.y = y\n',
+        True,
+        'Positive python example for C6.S1.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C6.S1.R3',
+        'C6.S1.R3 negative 115',
+        'class Point:\n    def __init__(self, x, y):\n        self.x = x\n        self.y = y\n    def distance(self):\n        return 0\n',
+        False,
+        'Negative python example for C6.S1.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S3.R3',
+        'C7.S3.R3 positive 116',
+        'def fib(n):\n    if n <= 1:\n        return n\n    return fib(n - 1) + fib(n - 2)\n',
+        True,
+        'Positive python example for C7.S3.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C7.S3.R3',
+        'C7.S3.R3 negative 116',
+        'def fib(n):\n    if n <= 1:\n        return n\n    return fib(n - 1) + fib(n - 1)\n',
+        False,
+        'Negative python example for C7.S3.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 positive 117',
+        'for item in values:\n    result.insert(0, item)\n',
+        True,
+        'Positive python example for C3.S7.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 negative 117',
+        'for item in values:\n    result.append(item)\n',
+        False,
+        'Negative python example for C3.S7.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 positive 118',
+        'while values:\n    item = values.pop(0)\n',
+        True,
+        'Positive python example for C3.S7.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 negative 118',
+        'while values:\n    item = values.pop()\n',
+        False,
+        'Negative python example for C3.S7.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 positive 119',
+        'void f() { for (auto item : values) { result.insert(result.begin(), item); } }',
+        True,
+        'Positive cpp example for C3.S7.R3.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 negative 119',
+        'void f() { for (auto item : values) { result.push_back(item); } }',
+        False,
+        'Negative cpp example for C3.S7.R3; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 positive 120',
+        'void f() { while (!values.empty()) { values.erase(values.begin()); } }',
+        True,
+        'Positive cpp example for C3.S7.R3.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 negative 120',
+        'void f() { while (!values.empty()) { values.pop_back(); } }',
+        False,
+        'Negative cpp example for C3.S7.R3; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 positive 121',
+        'for (const item of values) { result.unshift(item); }',
+        True,
+        'Positive javascript example for C3.S7.R3.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 negative 121',
+        'for (const item of values) { result.push(item); }',
+        False,
+        'Negative javascript example for C3.S7.R3; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 positive 122',
+        'while (values.length) { values.shift(); }',
+        True,
+        'Positive javascript example for C3.S7.R3.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C3.S7.R3',
+        'C3.S7.R3 negative 122',
+        'while (values.length) { values.pop(); }',
+        False,
+        'Negative javascript example for C3.S7.R3; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C4.S5.R1',
+        'C4.S5.R1 positive 123',
+        'for item in items:\n    if isinstance(item, Widget):\n        first(item)\n    if isinstance(item, Widget):\n        second(item)\n',
+        True,
+        'Positive python example for C4.S5.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S5.R1',
+        'C4.S5.R1 negative 123',
+        'for item in items:\n    if isinstance(item, Widget):\n        first(item)\n    if isinstance(item, Gadget):\n        second(item)\n',
+        False,
+        'Negative python example for C4.S5.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S5.R1',
+        'C4.S5.R1 positive 124',
+        'for (const item of items) { if (item instanceof Widget) { first(item); } if (item instanceof Widget) { second(item); } }',
+        True,
+        'Positive javascript example for C4.S5.R1.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C4.S5.R1',
+        'C4.S5.R1 negative 124',
+        'for (const item of items) { if (item instanceof Widget) { first(item); } if (item instanceof Gadget) { second(item); } }',
+        False,
+        'Negative javascript example for C4.S5.R1; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C10.S1.R1',
+        'C10.S1.R1 positive 125',
+        'total = 0\nfor value in values:\n    total += value\n',
+        True,
+        'Positive python example for C10.S1.R1.',
+        language='python',
+    ),
+    RuleCase(
+        'C10.S1.R1',
+        'C10.S1.R1 negative 125',
+        'total = 1\nfor value in values:\n    total += value\n',
+        False,
+        'Negative python example for C10.S1.R1; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S2.R2',
+        'C4.S2.R2 positive 126',
+        'if ready and ready:\n    work()\n',
+        True,
+        'Positive python example for C4.S2.R2.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S2.R2',
+        'C4.S2.R2 negative 126',
+        'if ready and done:\n    work()\n',
+        False,
+        'Negative python example for C4.S2.R2; guard or shape must reject it.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S2.R2',
+        'C4.S2.R2 positive 127',
+        'void f(bool ready) { if (ready && ready) { work(); } }',
+        True,
+        'Positive cpp example for C4.S2.R2.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C4.S2.R2',
+        'C4.S2.R2 negative 127',
+        'void f(bool ready, bool done) { if (ready && done) { work(); } }',
+        False,
+        'Negative cpp example for C4.S2.R2; guard or shape must reject it.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C4.S2.R2',
+        'C4.S2.R2 positive 128',
+        'if (ready && ready) { work(); }',
+        True,
+        'Positive javascript example for C4.S2.R2.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C4.S2.R2',
+        'C4.S2.R2 negative 128',
+        'if (ready && done) { work(); }',
+        False,
+        'Negative javascript example for C4.S2.R2; guard or shape must reject it.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C4.S3.R3',
+        'C4.S3.R3 positive 129',
+        'value = first if ready else second if done else fallback\n',
+        True,
+        'Positive python example for C4.S3.R3.',
+        language='python',
+    ),
+    RuleCase(
+        'C4.S3.R3',
+        'C4.S3.R3 negative 129',
+        'value = first if ready else fallback\n',
+        False,
+        'Negative python example for C4.S3.R3; guard or shape must reject it.',
+        language='python',
+    ),
+    # ------------------------------------------------------------
+    # Bug-fix guard and edge cases
+    # ------------------------------------------------------------
+    RuleCase(
+        'C10.S4.R1',
+        'cpp c-style loop string += edge case',
+        'void f() {\n    std::string text = "";\n    for (int i = 0; i < 3; ++i) {\n        text += "x";\n    }\n}\n',
+        True,
+        'C-style for loops have no iterable capture; the rule must still fire.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C10.S4.R1',
+        'javascript c-style loop string += edge case',
+        'function f() {\n    let text = "";\n    for (let i = 0; i < 3; i++) {\n        text += "x";\n    }\n}\n',
+        True,
+        'C-style for loops have no iterable capture; the rule must still fire.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C10.S4.R1',
+        'javascript while loop string += edge case',
+        'function f(ready) {\n    let text = "";\n    while (ready) {\n        text += "x";\n    }\n}\n',
+        True,
+        'While loops have no iterable capture; the rule must still fire.',
+        language='javascript',
+    ),
+    RuleCase(
+        'C10.S4.R1',
+        'python while loop string += edge case',
+        'text = ""\nwhile ready:\n    text += "x"\n',
+        True,
+        'While loops have no iterable capture; the rule must still fire.',
+        language='python',
+    ),
+    RuleCase(
+        'C10.S4.R1',
+        'cpp numeric += in while loop negative',
+        'void f(int ready) {\n    int total = 0;\n    while (ready) {\n        total += 1;\n    }\n}\n',
+        False,
+        'The fragment is not a string literal.',
+        language='cpp',
+    ),
+    RuleCase(
+        'C2.S2.R1',
+        'method with only self positive',
+        'class Service:\n    def normalize(self):\n        return 1\n',
+        True,
+        'A method with only self and no self access is instance-independent.',
+        language='python',
+    ),
+    RuleCase(
+        'C2.S2.R1',
+        'method with only self and self access negative',
+        'class Service:\n    def normalize(self):\n        return self.factor\n',
+        False,
+        'The method uses instance state, so it is not instance-independent.',
+        language='python',
+    ),
+    RuleCase(
+        'C2.S2.R1',
+        'decorated self-only method negative',
+        'class Service:\n    @staticmethod\n    def normalize(self):\n        return 1\n',
+        False,
+        'Decorated methods have API contracts the rewrite must not change.',
+        language='python',
+    ),
+    RuleCase(
+        'C2.S2.R1',
+        'top-level self-only function negative',
+        'def normalize(self):\n    return 1\n',
+        False,
+        'The function is not declared in a class.',
+        language='python',
     ),
 )
+
+
+OVERLAP_CHECKS: tuple[dict, ...] = (
+    {
+        "name": "nested search and nested join stay distinct",
+        "language": "python",
+        "source": (
+            "for record in records:\n"
+            "    for candidate in candidates:\n"
+            "        if candidate.id == record.id:\n"
+            "            break\n"
+        ),
+        "must_include": ("C3.S4.R2",),
+        "must_exclude": ("C3.S4.R4",),
+    },
+    {
+        "name": "nested join does not suppress nested search",
+        "language": "python",
+        "source": (
+            "for record in records:\n"
+            "    for candidate in candidates:\n"
+            "        if candidate.id == record.id:\n"
+            "            process(record, candidate)\n"
+        ),
+        "must_include": ("C3.S4.R4",),
+        "must_exclude": ("C3.S4.R2",),
+    },
+    {
+        "name": "structural matcher result survives pattern merge",
+        "language": "python",
+        "source": "for item in items:\n    items.remove(item)\n",
+        "must_include": ("C3.S7.R1",),
+        "must_exclude": (),
+    },
+)
+
+
+
+def run_overlap_checks() -> list[dict]:
+    """Check that distinct rules are not suppressed by merging or deduplication."""
+    from modules.energy_detection.opportunities import collect_issues
+
+    results: list[dict] = []
+    for check in OVERLAP_CHECKS:
+        source = check["source"]
+        language = check["language"]
+        structural = {
+            issue["rule_id"]
+            for issue in identify_issues(source, f"<overlap: {check['name']}>", language)["issues"]
+        }
+        integrated = {
+            issue["rule_id"]
+            for issue in collect_issues(source, f"<overlap: {check['name']}>", language)
+            if issue.get("origin") == "structural"
+        }
+        passed = (
+            integrated == structural
+            and all(rule_id in integrated for rule_id in check["must_include"])
+            and all(rule_id not in integrated for rule_id in check["must_exclude"])
+        )
+        results.append(
+            {
+                "name": check["name"],
+                "language": language,
+                "passed": passed,
+                "structural_rules": sorted(structural),
+                "integrated_rules": sorted(integrated),
+            }
+        )
+    return results
 
 
 def run_selftest(cases: tuple[RuleCase, ...] = RULE_CASES) -> dict:
@@ -277,10 +2379,15 @@ def run_selftest(cases: tuple[RuleCase, ...] = RULE_CASES) -> dict:
 
     for case in cases:
         try:
-            report = identify_issues(case.source, f"<case: {case.name}>")
+            report = identify_issues(
+                case.source,
+                f"<case: {case.name}>",
+                case.language,
+            )
             detected_rules = sorted({issue["rule_id"] for issue in report["issues"]})
             detected = case.rule_id in detected_rules
-            error = None
+            failures = report["summary"].get("matcher_failures") or []
+            error = None if not failures else str(failures)
         except Exception as exc:  # a matcher crash is a failing test, not a skip
             detected_rules = []
             detected = False
@@ -290,6 +2397,7 @@ def run_selftest(cases: tuple[RuleCase, ...] = RULE_CASES) -> dict:
         results.append(
             {
                 "rule_id": case.rule_id,
+                "language": case.language,
                 "name": case.name,
                 "should_match": case.should_match,
                 "expected": "match" if case.should_match else "no match",
@@ -305,12 +2413,16 @@ def run_selftest(cases: tuple[RuleCase, ...] = RULE_CASES) -> dict:
     covered = {case.rule_id for case in cases}
     implemented = set(IMPLEMENTED_RULE_IDS)
     passed_count = sum(1 for result in results if result["passed"])
+    overlap_results = run_overlap_checks()
+    overlap_failed = sum(1 for result in overlap_results if not result["passed"])
 
     return {
         "case_count": len(results),
         "passed_count": passed_count,
         "failed_count": len(results) - passed_count,
         "results": results,
+        "overlap_checks": overlap_results,
+        "overlap_failed_count": overlap_failed,
         "implemented_rule_ids": list(IMPLEMENTED_RULE_IDS),
         "rules_with_cases": sorted(covered & implemented),
         "rules_without_cases": sorted(implemented - covered),
@@ -322,4 +2434,34 @@ def run_selftest(cases: tuple[RuleCase, ...] = RULE_CASES) -> dict:
     }
 
 
-__all__ = ["RULE_CASES", "RuleCase", "run_selftest"]
+if __name__ == "__main__":  # pragma: no cover - manual runner
+    import json
+
+    report = run_selftest()
+    print(
+        json.dumps(
+            {
+                "case_count": report["case_count"],
+                "passed_count": report["passed_count"],
+                "failed_count": report["failed_count"],
+                "rules_without_cases": report["rules_without_cases"],
+                "overlap_failed_count": report["overlap_failed_count"],
+                "failed": [
+                    {
+                        "rule_id": result["rule_id"],
+                        "language": result["language"],
+                        "name": result["name"],
+                        "expected": result["expected"],
+                        "detected_rules": result["detected_rules"],
+                        "error": result["error"],
+                    }
+                    for result in report["results"]
+                    if not result["passed"]
+                ],
+            },
+            indent=2,
+        )
+    )
+
+
+__all__ = ["OVERLAP_CHECKS", "RULE_CASES", "RuleCase", "run_overlap_checks", "run_selftest"]

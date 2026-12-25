@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 
 import { StageHeader } from "@/components/workspace/StageChrome";
-import { useWorkspace, targetName } from "@/components/workspace/WorkspaceContext";
+import { DETECTION_LANGUAGES, useWorkspace, targetName } from "@/components/workspace/WorkspaceContext";
 import { Alert, Badge, Card, EmptyState, MetricCard, buttonPrimary, inputClass } from "@/components/ui";
 import { apiPost } from "@/lib/api";
 import { formatInteger } from "@/lib/format";
@@ -24,7 +24,7 @@ export function ScanView() {
   async function runScan() {
     const filePath = settings.filePath.trim();
     if (!filePath) {
-      setError("Enter a Python file path to scan.");
+      setError("Enter a source file path to scan.");
       return;
     }
     setLoading(true);
@@ -32,12 +32,12 @@ export function ScanView() {
     try {
       const response = await apiPost<ScanResponse>("/api/detect", {
         file_path: filePath,
-        language: "python",
+        language: settings.language || "auto",
       });
       setScan({
         filePath: response.file_path,
         scope: "file",
-        language: "python",
+        language: response.language,
         lineCount: response.line_count,
         functionCount: response.function_count,
         classCount: response.class_count,
@@ -46,7 +46,7 @@ export function ScanView() {
         summary: response.detection_summary ?? null,
         scannedAt: new Date().toISOString(),
       });
-      updateSettings({ language: "python" });
+      updateSettings({ language: response.language });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
@@ -75,11 +75,21 @@ export function ScanView() {
     <Card className="mb-5 !p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
         <label className="min-w-0 flex-1">
-          <span className="mb-1.5 block text-xs font-medium text-muted">Python source file</span>
+          <span className="mb-1.5 block text-xs font-medium text-muted">Source file</span>
           <input className={inputClass} value={settings.filePath}
             onChange={(event) => updateSettings({ filePath: event.target.value })}
-            placeholder="C:/projects/my-python-app/main.py" disabled={loading}
+            placeholder="C:/projects/my-app/main.py" disabled={loading}
             onKeyDown={(event) => { if (event.key === "Enter") void runScan(); }} />
+        </label>
+        <label className="block sm:w-44">
+          <span className="mb-1.5 block text-xs font-medium text-muted">Language</span>
+          <select className={inputClass} value={settings.language}
+            onChange={(event) => updateSettings({ language: event.target.value })}
+            disabled={loading}>
+            {DETECTION_LANGUAGES.map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+          </select>
         </label>
         <button type="button" className={buttonPrimary} onClick={() => void runScan()} disabled={loading}>
           {loading ? "Scanning..." : scan ? "Scan again" : "Scan file"}
@@ -88,10 +98,10 @@ export function ScanView() {
       {error ? <div className="mt-3"><Alert tone="danger" title="Scan failed">{error}</Alert></div> : null}
     </Card>
 
-    {!scan ? <EmptyState icon="⌕" title="Your scan overview will appear here" message="Scan a Python file to see where potential hotspots appear." /> : <>
+    {!scan ? <EmptyState icon="⌕" title="Your scan overview will appear here" message="Scan a Python, C++, or JavaScript file to see where potential hotspots appear." /> : <>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
         <div><p className="overline">Latest scan</p><h2 className="text-lg font-semibold text-ink">{targetName(scan.filePath) || scan.filePath}</h2></div>
-        <div className="flex items-center gap-2"><Badge tone="info">PYTHON</Badge><span className="text-[11px] text-muted">{new Date(scan.scannedAt).toLocaleString()}</span></div>
+        <div className="flex items-center gap-2"><Badge tone="info">{scan.language.toUpperCase()}</Badge><span className="text-[11px] text-muted">{new Date(scan.scannedAt).toLocaleString()}</span></div>
       </div>
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
         <MetricCard label="Potential hotspots" value={formatInteger(count)} tone={count ? "warn" : "accent"} hint="Static patterns, not measured energy" />
@@ -114,7 +124,7 @@ export function ScanView() {
               {rankedFindings.slice(0, 5).map(({ item, index }) => <Link key={`${item.subcategory_id}-${index}`} href={`/workspace/scan/findings/${index}`}
                 className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0 hover:text-accent">
                 <SeverityDot severity={item.severity} />
-                <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-ink">{item.subcategory_name}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-xs font-medium text-ink">{item.rule_id ? `${item.rule_id} · ` : ""}{item.subcategory_name}</span>
                   <span className="block truncate text-[10px] text-muted">{item.location?.function ? `${item.location.function}() · ` : ""}line {item.location?.line ?? "—"}</span></span>
                 <span className="shrink-0 text-[10px] text-muted">Open</span>
               </Link>)}

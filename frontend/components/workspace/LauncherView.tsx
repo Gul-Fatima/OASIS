@@ -19,7 +19,7 @@ export function LauncherView() {
   function begin() {
     const root = projectPath.trim();
     if (!root) return;
-    updateSettings({ projectPath: root, filePath: entryFile.trim(), language: "python" });
+    updateSettings({ projectPath: root, filePath: entryFile.trim(), language: settings.language || "auto" });
     router.push("/workspace/scan");
   }
 
@@ -29,10 +29,10 @@ export function LauncherView() {
   return (
     <div className="mx-auto max-w-4xl">
       <header className="mb-7">
-        <p className="overline mb-2">Python energy workflow</p>
+        <p className="overline mb-2">Energy workflow</p>
         <h1 className="text-3xl font-semibold tracking-tight text-ink">One project. One evidence trail.</h1>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
-          Scan Python source, measure a real run, inspect verified optimization candidates, then record your decision.
+          Scan Python, C++, or JavaScript source, measure a real run, inspect verified optimization candidates, then record your decision.
         </p>
       </header>
 
@@ -48,15 +48,15 @@ export function LauncherView() {
               placeholder="C:/projects/my-python-app" onKeyDown={(event) => { if (event.key === "Enter") begin(); }} />
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-xs font-medium text-muted">Python entry file <span className="font-normal">(for optimization)</span></span>
+            <span className="mb-1.5 block text-xs font-medium text-muted">Source entry file <span className="font-normal">(for optimization)</span></span>
             <input className={inputClass} value={entryFile} onChange={(event) => setEntryFile(event.target.value)}
-              placeholder="C:/projects/my-python-app/main.py" />
+              placeholder="C:/projects/my-app/main.py" />
           </label>
         </div>
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-          <p className="text-xs text-muted">Static scan checks supported Python files across the project.</p>
+          <p className="text-xs text-muted">Static scan checks supported Python, C++, and JavaScript files across the project.</p>
           <button type="button" className={buttonPrimary} disabled={!projectPath.trim()} onClick={begin}>
-            {scan ? "Scan project again" : "Scan Python project"} <span aria-hidden>→</span>
+            {scan ? "Scan project again" : "Scan project"} <span aria-hidden>→</span>
           </button>
         </div>
       </Card>

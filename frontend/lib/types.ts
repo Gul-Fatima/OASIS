@@ -146,15 +146,26 @@ export type FolderAnalysisResult = {
    ============================================================ */
 
 export type Detection = {
+  rule_id?: string | null;
   category_id: string;
   subcategory_id: string;
   category_name: string;
   subcategory_name: string;
-  location?: { function?: string; file?: string; line?: number };
+  location?: { function?: string; file?: string; line?: number; end_line?: number };
   description: string;
   severity: "high" | "medium" | "low" | string;
   suggestion?: string;
   evidence?: string;
+  pattern?: string;
+  strategy?: string;
+  confidence?: string | null;
+  guard_status?: string | null;
+  guards?: { name: string; status: string; detail?: string }[];
+  capture?: Record<string, string>;
+  rewrite_hint?: string;
+  evidence_strength?: string;
+  origin?: string;
+  kb_rule_found?: boolean | null;
 };
 
 export type DetectionSummary = {
@@ -209,6 +220,7 @@ export type OptimizeResponse = {
   issue_count: number;
   issues: OptimizeIssue[];
   prompt: string;
+  matcher_failures?: { matcher: string; error: string }[];
   file_path?: string | null;
 };
 
@@ -465,6 +477,7 @@ export type PipelineResult = {
   model?: string;
   detections: Detection[];
   detection_summary: DetectionSummary;
+  matcher_failures?: { matcher: string; error: string }[];
   candidates: Candidate[];
   benchmark_ran?: boolean;
   command?: string;

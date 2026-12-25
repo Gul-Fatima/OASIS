@@ -47,10 +47,11 @@ export function FindingDetailView({ index }: { index: number }) {
   const fileLabel = location?.file ?? (scan.scope === "file" ? targetName(scan.filePath) : null);
 
   return <>
-    <StageHeader stage="scan" title={finding.subcategory_name} description={`${finding.category_id} / ${finding.subcategory_id}`}
+    <StageHeader stage="scan" title={finding.subcategory_name} description={`${finding.rule_id ? `${finding.rule_id} · ` : ""}${finding.category_id} / ${finding.subcategory_id}`}
       actions={<Link href="/workspace/scan/findings" className={buttonGhost}>All findings</Link>} />
     <div className="mb-4 flex flex-wrap items-center gap-2">
       <Badge tone={finding.severity === "high" ? "danger" : finding.severity === "medium" ? "warn" : "info"}>{finding.severity} priority</Badge>
+      {finding.rule_id ? <Badge tone="info" className="font-mono">{finding.rule_id}</Badge> : null}
       {fileLabel ? <span className="font-mono text-xs text-muted">{fileLabel}{location?.line ? `:${location.line}` : ""}</span> : null}
       {location?.function ? <span className="font-mono text-xs text-muted">{location.function}()</span> : null}
     </div>

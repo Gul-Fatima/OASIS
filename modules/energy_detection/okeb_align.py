@@ -44,7 +44,11 @@ TAXONOMY_SOURCE = "third_party/energy-smells/taxonomy.md"
 # "Recomputing Loop-Invariant Values", so it keeps the canonical entry; the
 # generic ``C1.S4`` (Repeated Computation) twin is recorded as an alias rather
 # than deleted, so its citations and prompt text stay retrievable.
-RULE_ALIASES = {"C1.S4.R2": "C3.S2.R2"}
+RULE_ALIASES = {
+    "C1.S4.R2": "C3.S2.R2",
+    "C4.S2.R1": "C1.S3.R1",
+    "C1.S7.R3": "C5.S4.R1",
+}
 
 # Field order for rewritten rules. Unknown keys are appended after these, so a
 # future hand-added field survives an alignment run instead of being dropped.

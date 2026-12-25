@@ -13,7 +13,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { inputClass } from "@/components/ui";
-import { useWorkspace, STAGES, targetName, type StageId } from "@/components/workspace/WorkspaceContext";
+import { DETECTION_LANGUAGES, useWorkspace, STAGES, targetName, type StageId } from "@/components/workspace/WorkspaceContext";
 
 const STAGE_INDEX = Object.fromEntries(
   STAGES.map((stage) => [stage.id, stage.number]),
@@ -162,10 +162,20 @@ export function WorkspaceBar({ disabled = false }: { disabled?: boolean }) {
             placeholder="C:/projects/my-python-app" disabled={disabled} />
         </label>
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-muted">Python file to optimize</span>
+          <span className="mb-1.5 block text-xs font-medium text-muted">Source file to optimize</span>
           <input className={inputClass} value={settings.filePath}
             onChange={(event) => updateSettings({ filePath: event.target.value })}
-            placeholder="C:/projects/my-python-app/main.py" disabled={disabled} />
+            placeholder="C:/projects/my-app/main.py" disabled={disabled} />
+        </label>
+        <label className="block">
+          <span className="mb-1.5 block text-xs font-medium text-muted">Detection language</span>
+          <select className={inputClass} value={settings.language}
+            onChange={(event) => updateSettings({ language: event.target.value })}
+            disabled={disabled}>
+            {DETECTION_LANGUAGES.map((item) => (
+              <option key={item.value} value={item.value}>{item.label}</option>
+            ))}
+          </select>
         </label>
         <label className="block">
           <span className="mb-1.5 block text-xs font-medium text-muted">Run command</span>
@@ -174,7 +184,7 @@ export function WorkspaceBar({ disabled = false }: { disabled?: boolean }) {
             placeholder="python main.py" disabled={disabled} />
         </label>
         <div className="flex items-end justify-between gap-3">
-          <p className="text-xs text-muted">Static energy analysis is configured for Python.</p>
+          <p className="text-xs text-muted">Static energy analysis supports Python, C++, and JavaScript.</p>
           {hasAnything ? (
             <button type="button" onClick={resetWorkspace} disabled={disabled}
               className="mb-0.5 shrink-0 rounded-lg border border-line bg-surface-2 px-3 py-2 text-xs text-muted transition hover:border-danger/40 hover:text-danger disabled:opacity-40">

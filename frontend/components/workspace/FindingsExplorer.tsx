@@ -90,6 +90,7 @@ export function FindingsExplorer({
       if (file !== "all" && detection.location?.file !== file) return false;
       if (!needle) return true;
       const haystack = [
+        detection.rule_id,
         detection.subcategory_name,
         detection.subcategory_id,
         detection.category_name,
@@ -123,9 +124,9 @@ export function FindingsExplorer({
 
   async function copyReport() {
     const lines = visible.map((detection, index) => {
-      const head = `${index + 1}. [${detection.severity.toUpperCase()}] ${detection.subcategory_id} — ${
-        detection.subcategory_name
-      } (${locationLabel(detection)})`;
+      const head = `${index + 1}. [${detection.severity.toUpperCase()}] ${
+        detection.rule_id ? `${detection.rule_id} · ` : ""
+      }${detection.subcategory_id} — ${detection.subcategory_name} (${locationLabel(detection)})`;
       const body = [detection.description, detection.suggestion ? `Fix: ${detection.suggestion}` : null]
         .filter(Boolean)
         .join("\n   ");
@@ -245,7 +246,7 @@ export function FindingsExplorer({
                 : "bg-info";
 
           return (
-            <li key={`${detection.subcategory_id}-${index}`} className="relative">
+            <li key={`${detection.rule_id ?? detection.subcategory_id}-${index}`} className="relative">
               <span className={`absolute inset-y-0 left-0 w-0.5 ${bar}`} aria-hidden />
               <button
                 type="button"
@@ -259,6 +260,11 @@ export function FindingsExplorer({
                 <Badge tone="violet" className="shrink-0">
                   {detection.subcategory_id}
                 </Badge>
+                {detection.rule_id ? (
+                  <Badge tone="info" className="shrink-0 font-mono">
+                    {detection.rule_id}
+                  </Badge>
+                ) : null}
                 <span className="min-w-0 flex-1 truncate text-sm text-ink">
                   {detection.subcategory_name}
                 </span>
@@ -292,7 +298,9 @@ export function FindingsExplorer({
                     </p>
                   ) : null}
                   <p className="mt-2 text-[11px] text-muted/80">
+                    {detection.rule_id ? `${detection.rule_id} · ` : ""}
                     {detection.category_id} · {detection.category_name}
+                    {detection.confidence ? ` · ${detection.confidence} confidence` : ""}
                   </p>
                 </div>
               ) : null}

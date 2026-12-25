@@ -43,6 +43,13 @@ export type StageMeta = {
   question: string;
 };
 
+export const DETECTION_LANGUAGES = [
+  { value: "auto", label: "Auto-detect" },
+  { value: "python", label: "Python" },
+  { value: "cpp", label: "C++" },
+  { value: "javascript", label: "JavaScript" },
+] as const;
+
 export const STAGES: StageMeta[] = [
   {
     id: "scan",

@@ -36,6 +36,8 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const SUPPORTED_FILE = /\.(py|pyw|cpp|cc|cxx|c\+\+|hpp|hh|hxx|h|js|jsx|mjs|cjs)$/i;
+
 export function OptimizeView() {
   const inputRef = useRef<HTMLInputElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
@@ -52,8 +54,8 @@ export function OptimizeView() {
     const filePath = new URLSearchParams(window.location.search).get("file_path")?.trim();
     if (!filePath || handledPath.current) return;
     handledPath.current = true;
-    if (!filePath.toLowerCase().endsWith(".py")) {
-      setError("Prompt Lab fallback is available for Python files only.");
+    if (!SUPPORTED_FILE.test(filePath)) {
+      setError("Prompt Lab supports Python, C++, and JavaScript source files.");
       return;
     }
     const name = filePath.split(/[\\/]/).pop() || filePath;
@@ -133,14 +135,14 @@ export function OptimizeView() {
     <>
       <PageHeader
         title="Optimize a file"
-        description="Pick a Python file, review the optimization opportunities, and copy the prompt into your LLM."
+        description="Pick a Python, C++, or JavaScript file, review the optimization opportunities, and copy the prompt into your LLM."
       />
 
       <Card className="mb-5">
         <input
           ref={inputRef}
           type="file"
-          accept=".py,text/x-python"
+          accept=".py,.pyw,.cpp,.cc,.cxx,.hpp,.hh,.hxx,.h,.js,.jsx,.mjs,.cjs,text/x-python,text/x-c++src,text/javascript"
           className="hidden"
           onChange={(event) => {
             const next = event.target.files?.[0];
@@ -173,7 +175,7 @@ export function OptimizeView() {
               </>
             ) : (
               <>
-                <p className="text-sm font-semibold text-ink">Drop a Python file here</p>
+                <p className="text-sm font-semibold text-ink">Drop a Python, C++, or JavaScript file here</p>
                 <p className="mt-0.5 text-xs text-muted">
                   Nothing is executed — the file is only analysed.
                 </p>
@@ -223,13 +225,22 @@ export function OptimizeView() {
           message={
             file
               ? "Run the analysis to see the opportunities in this file."
-              : "Choose a Python file to get started."
+              : "Choose a Python, C++, or JavaScript file to get started."
           }
         />
       ) : null}
 
       {result ? (
         <>
+          {result.matcher_failures?.length ? (
+            <div className="mb-5">
+              <Alert tone="warn" title="Some matcher patterns failed">
+                {result.matcher_failures
+                  .map((failure) => `${failure.matcher}: ${failure.error}`)
+                  .join(" · ")}
+              </Alert>
+            </div>
+          ) : null}
           <section className="mb-5">
             <SectionHeader
               title="Opportunities"
@@ -256,6 +267,9 @@ export function OptimizeView() {
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone="violet">{issue.subcategory_id}</Badge>
+                      {issue.rule_id ? (
+                        <Badge tone="info" className="font-mono">{issue.rule_id}</Badge>
+                      ) : null}
                       <span className="text-sm font-semibold text-ink">
                         {issue.subcategory_name ?? issue.category_name}
                       </span>

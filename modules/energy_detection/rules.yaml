@@ -308,7 +308,6 @@ rules:
     captures:
       accumulator: {meta: ACCUMULATOR}
       fragment: {meta: FRAGMENT}
-      iterable: {context: loop_iterable}
     rewrite_hint: "collect fragments in a list and use ''.join(...) instead of {accumulator} += ..."
     requires:
       - {check: string_fragment, meta: FRAGMENT}
@@ -322,7 +321,6 @@ rules:
     captures:
       accumulator: {meta: ACCUMULATOR}
       fragment: {meta: FRAGMENT}
-      iterable: {context: loop_iterable}
     rewrite_hint: "buffer fragments and combine them after the loop"
     requires:
       - {check: string_fragment, meta: FRAGMENT}
@@ -336,7 +334,6 @@ rules:
     captures:
       accumulator: {meta: ACCUMULATOR}
       fragment: {meta: FRAGMENT}
-      iterable: {context: loop_iterable}
     rewrite_hint: "collect fragments and join them after the loop"
     requires:
       - {check: string_fragment, meta: FRAGMENT}
@@ -1418,6 +1415,18 @@ rules:
     language: python
     pattern: |-
       def $METHOD(self, $$$PARAMS):
+          $$$BODY
+    captures:
+      method: {meta: METHOD}
+    rewrite_hint: "Consider making {method} a static utility if its instance behavior and API contract permit it."
+    guards:
+      - {name: method_does_not_access_instance_state, check: instance_state_not_accessed, reject: true}
+      - {name: conversion_preserves_class_contracts, check: unresolved, detail: "Subclass overrides, external callers, and interface requirements are not known."}
+
+  - id: C2.S2.R1
+    language: python
+    pattern: |-
+      def $METHOD(self):
           $$$BODY
     captures:
       method: {meta: METHOD}
