@@ -37,8 +37,8 @@ iterable expression.
 
 ## Configured coverage
 
-`rules.yaml` currently has 160 executable patterns covering 76 canonical OKEB
-rule IDs: 107 Python patterns, 22 C++ patterns, and 31 JavaScript patterns.
+`rules.yaml` currently has 218 executable patterns covering 125 canonical OKEB
+rule IDs: 162 Python patterns, 24 C++ patterns, and 32 JavaScript patterns.
 `IMPLEMENTED_RULE_IDS` is derived only from configured executable patterns.
 The `/api/rules` response reports a `matcher_status` and reason for every OKEB
 rule: `implemented`, `alias`, `requires_runtime_context`,
@@ -75,8 +75,8 @@ configured patterns return an explicit error instead of zero findings.
 ## Self-tests
 
 `GET /api/rules/selftest` and `python -m modules.energy_detection.selftest`
-run positive, negative, guard, and edge cases for all 76 configured rule IDs
-(284 cases), plus overlap checks that ensure distinct rules are not suppressed.
+run positive, negative, guard, and edge cases for all 125 configured rule IDs
+(403 cases), plus overlap checks that ensure distinct rules are not suppressed.
 Test examples include C-style and `while` loops for `C10.S4.R1` and self-only
 methods for `C2.S2.R1`. A passing self-test means the rule was reported (or not
 reported) as expected; it does not measure energy.

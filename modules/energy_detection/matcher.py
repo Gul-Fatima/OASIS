@@ -303,6 +303,93 @@ def _is_empty_container_check(node: Any) -> tuple[str, str] | None:
     return None
 
 
+def _as_statement(node: Any) -> Any:
+    """The statement node that contains ``node`` when the match is an expression."""
+    if node is None:
+        return None
+    if node.type == "expression_statement":
+        return node
+    parent = node.parent
+    if parent is not None and parent.type == "expression_statement":
+        return parent
+    return node
+
+
+def _identifiers(node: Any) -> set[str]:
+    if node is None:
+        return set()
+    return {_text(candidate) for candidate in _walk(node) if candidate.type == "identifier"}
+
+
+def _identifier_uses(body: Any, name: str) -> int:
+    if body is None or not name:
+        return 0
+    return sum(
+        1
+        for candidate in _walk(body)
+        if candidate.type == "identifier" and _text(candidate) == name
+    )
+
+
+def _simple_expression(node: Any) -> bool:
+    return node is not None and node.type in {
+        "identifier", "attribute", "field_expression", "member_expression",
+    }
+
+
+def _literal_node(
+    meta: str,
+    capture_nodes: Mapping[str, SgNode],
+    tree_nodes: Mapping[tuple[int, int], Any],
+    literal_types: set[str],
+) -> Any:
+    captured = capture_nodes.get(meta)
+    if captured is None:
+        return None
+    syntax_node = _node_at_span(tree_nodes, captured)
+    if syntax_node is None or syntax_node.type not in literal_types:
+        return None
+    return syntax_node
+
+
+def _alternative(node: Any) -> Any:
+    """The else or elif node, including where Tree-sitter omits the field."""
+    if node is None:
+        return None
+    children = list(node.named_children)
+    for child in children:
+        if child.type == "else_clause":
+            return child
+    alternative = _field(node, "alternative")
+    if alternative is not None:
+        return alternative
+    for child in children:
+        if child.type == "elif_clause":
+            return child
+    return None
+
+
+def _chain_returns(if_node: Any) -> bool:
+    consequence = _field(if_node, "consequence")
+    if consequence is None or not any(
+        candidate.type == "return_statement" for candidate in _walk(consequence)
+    ):
+        return False
+    alternative = _alternative(if_node)
+    if alternative is None:
+        return True
+    if alternative.type != "elif_clause":
+        return False
+    return _chain_returns(alternative)
+
+
+def _module_root(node: Any) -> Any:
+    current = node
+    while current is not None and current.parent is not None:
+        current = current.parent
+    return current
+
+
 def _singular(name: str) -> str:
     base = name.split(".")[-1]
     if base.endswith("ies"):
@@ -1422,6 +1509,359 @@ def _guard_result(
             name,
             PASSED if discarded else FAILED,
             "" if discarded else "only a discarded collection of side-effect-free literals is matched",
+        ), context
+    if check == "unused_local_assignment":
+        statement = _as_statement(node)
+        assignment = _single_assignment_name(statement)
+        name = captures.get(str(definition.get("variable", "name")), "")
+        function = _nearest_function(node)
+        body = _field(function, "body") if function is not None else None
+        effectful = {"call", "call_expression", "await", "yield", "assignment_expression"}
+        side_effect_free = assignment is not None and not any(
+            candidate.type in effectful for candidate in _walk(assignment[1])
+        )
+        unused = side_effect_free and body is not None and _identifier_uses(body, name) == 1
+        return Guard(
+            name,
+            PASSED if unused else FAILED,
+            "" if unused else "the local is read again, has no enclosing function, or its value has side effects",
+        ), context
+    if check == "copy_chain_single_use":
+        first = captures.get(str(definition.get("first", "first")), "")
+        second = captures.get(str(definition.get("second", "second")), "")
+        third = captures.get(str(definition.get("third", "third")), "")
+        body = _field(node, "body")
+        statements = [] if body is None else list(body.named_children)
+        assignments = [_single_assignment_name(statement) for statement in statements[:2]]
+        valid = (
+            len(assignments) == 2
+            and assignments[0] is not None
+            and assignments[1] is not None
+            and assignments[0][0] == first
+            and assignments[1][0] == third
+            and _text(assignments[0][1]) == second
+            and _text(assignments[1][1]) == first
+            and _simple_expression(assignments[0][1])
+            and len({first, second, third}) == 3
+            and _identifier_uses(body, first) == 2
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "only an adjacent copy whose intermediate local is used once is proven redundant",
+        ), context
+    if check == "pass_through_return":
+        name = captures.get(str(definition.get("variable", "name")), "")
+        if node.type == "function_definition":
+            body = _field(node, "body")
+            statements = [] if body is None else list(body.named_children)
+            previous = _single_assignment_name(statements[-2]) if len(statements) > 1 else None
+            returns_name = (
+                len(statements) > 1
+                and statements[-1].type == "return_statement"
+                and bool(statements[-1].named_children)
+                and _text(statements[-1].named_children[0]).split()[-1] == name
+            )
+            function = node
+        else:
+            previous = _single_assignment_name(_previous_sibling(_as_statement(node)))
+            returns_name = node.type == "return_statement"
+            function = _nearest_function(node)
+            body = _field(function, "body") if function is not None else None
+        valid = (
+            returns_name
+            and previous is not None
+            and previous[0] == name
+            and _simple_expression(previous[1])
+            and body is not None
+            and _identifier_uses(body, name) == 2
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "the value must be assigned to a local that is returned once without transformation",
+        ), context
+    if check == "initialization_before_early_exit":
+        name = captures.get(str(definition.get("variable", "name")), "")
+        body = _field(node, "body")
+        statements = [] if body is None else list(body.named_children)
+        assignment = _single_assignment_name(statements[0]) if statements else None
+        conditional = statements[1] if len(statements) > 1 else None
+        branch_body = _field(conditional, "consequence")
+        exits = (
+            branch_body is not None
+            and any(
+                candidate.type in {"return_statement", "raise_statement"}
+                for candidate in _walk(branch_body)
+            )
+        )
+        valid = (
+            assignment is not None
+            and assignment[0] == name
+            and assignment[1].type in {"call", "call_expression"}
+            and conditional is not None
+            and conditional.type == "if_statement"
+            and exits
+            and name not in _identifiers(conditional)
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "the value must be computed first and then skipped by an exit branch that never reads it",
+        ), context
+    if check == "clear_immediately_overwritten":
+        buffer = captures.get(str(definition.get("variable", "buffer")), "")
+        following = _single_assignment_name(_next_sibling(_as_statement(node)))
+        valid = following is not None and following[0] == buffer and bool(buffer)
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "the next statement does not overwrite the cleared buffer",
+        ), context
+    if check == "loop_condition_variables_updated":
+        condition = _field(node, "condition")
+        body = _field(node, "body")
+        names = _identifiers(condition)
+        if not names:
+            return Guard(name, FAILED, "the loop condition has no variable to advance"), context
+        exits = any(
+            candidate.type in {
+                "break_statement", "return_statement", "raise_statement",
+                "throw_statement",
+            }
+            for candidate in _walk(body)
+        )
+        updated = any(
+            candidate.type in {"assignment", "augmented_assignment", "update_expression"}
+            and (left := _field(candidate, "left") or _field(candidate, "argument")) is not None
+            and _text(left) in names
+            for candidate in _walk(body)
+        )
+        progressing = exits or updated
+        return Guard(
+            name,
+            FAILED if progressing else PASSED,
+            "the loop body advances a condition variable or exits"
+            if progressing
+            else "no condition variable is updated and the body has no exit",
+        ), context
+    if check == "captures_are_distinct_literals":
+        literal_types = {
+            "integer", "float", "string", "true", "false", "none",
+            "number", "string_literal",
+        }
+        metas = [str(meta) for meta in (definition.get("metas") or ())]
+        texts = {
+            _text(syntax_node)
+            for meta in metas
+            if (syntax_node := _literal_node(meta, capture_nodes, tree_nodes, literal_types))
+            is not None
+        }
+        valid = len(metas) > 1 and len(texts) == len(metas)
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "every branch case must be a distinct literal value",
+        ), context
+    if check == "if_chain_returns_without_else":
+        alternative = _alternative(node)
+        no_else = alternative is None or alternative.type == "elif_clause"
+        valid = no_else and _chain_returns(node)
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "the chain needs a fallback branch, or some branch does not return",
+        ), context
+    if check == "duplicate_string_assignment":
+        string_types = {"string", "concatenated_string", "string_literal", "template_string"}
+        value = _literal_node(
+            str(definition.get("value", "VALUE")), capture_nodes, tree_nodes, string_types
+        )
+        first = captures.get(str(definition.get("first", "first")), "")
+        second = captures.get(str(definition.get("second", "second")), "")
+        valid = value is not None and bool(first) and bool(second) and first != second
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "both locals must receive the same string literal under different names",
+        ), context
+    if check == "cache_never_evicted":
+        cache = captures.get(str(definition.get("variable", "cache")), "")
+        body = _field(node, "body")
+        evicted = body is None or any(
+            (candidate.type == "delete_statement")
+            or (
+                candidate.type in {"call", "call_expression", "method_invocation"}
+                and re.search(r"\.\s*(?:pop|popitem|clear)\s*\(", _text(candidate))
+            )
+            for candidate in _walk(body)
+        )
+        valid = bool(cache) and not evicted
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "the loop only grows the cache without evicting or clearing entries",
+        ), context
+    if check == "pruning_guard_absent":
+        body = _field(node, "body")
+        pruned = any(
+            candidate.type in {"continue_statement", "break_statement"}
+            for candidate in _walk(body)
+        )
+        return Guard(
+            name,
+            FAILED if pruned else PASSED,
+            "the outer loop already prunes work with continue or break" if pruned else "",
+        ), context
+    if check == "global_reference_in_loop":
+        variable_key = str(definition.get("variable", "name"))
+        name = captures.get(variable_key, "")
+        module = _module_root(node)
+        function = _nearest_function(node)
+        module_assigned = module is not None and any(
+            (assignment := _single_assignment_name(statement)) is not None
+            and assignment[0] == name
+            for statement in module.named_children
+        )
+        local = function is not None and any(
+            candidate.type in {"assignment", "augmented_assignment", "update_expression"}
+            and (left := _field(candidate, "left") or _field(candidate, "argument")) is not None
+            and _text(left) == name
+            for candidate in _walk(_field(function, "body"))
+        )
+        valid = bool(name) and module_assigned and not local
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "the name must be assigned at module level and not rebound in the function",
+        ), context
+    if check == "regex_literal_prefix":
+        meta = str(definition.get("meta", "PATTERN"))
+        pattern_node = _literal_node(
+            meta, capture_nodes, tree_nodes, {"string", "concatenated_string"}
+        )
+        contents = "" if pattern_node is None else _string_literal_contents(_text(pattern_node))
+        remainder = contents[1:] if contents.startswith("^") else ""
+        literal = bool(remainder) and not re.search(r"[\\.^$*+?{}\[\]|()]", remainder)
+        return Guard(
+            name,
+            PASSED if literal else FAILED,
+            "" if literal else "the regex must be an anchored plain-text prefix",
+        ), context
+    if check == "class_has_no_instance_state":
+        class_body = _field(node, "body")
+        statements = [] if class_body is None else list(class_body.named_children)
+        stores_state = any(
+            (candidate.type == "assignment")
+            and (left := _field(candidate, "left")) is not None
+            and left.type == "attribute"
+            and _text(_field(left, "object")) == "self"
+            for statement in statements
+            for candidate in _walk(statement)
+        )
+        initializer = any(
+            statement.type == "function_definition"
+            and _text(_field(statement, "name")) == "__init__"
+            for statement in statements
+        )
+        valid = node.type == "class_definition" and bool(statements) and not stores_state and not initializer
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "the class must hold no initializer and no instance attributes",
+        ), context
+    if check == "sql_regex":
+        variable = str(definition.get("variable", "sql"))
+        sql = _string_literal_contents(captures.get(variable, ""))
+        found = bool(re.search(str(definition.get("pattern", "")), sql, re.IGNORECASE))
+        return Guard(
+            name,
+            PASSED if found else FAILED,
+            "" if found else "the SQL literal does not contain the required construct",
+        ), context
+    if check == "duplicate_call_results":
+        body = _field(node, "body")
+        statements = [] if body is None else list(body.named_children)
+        assignments = [_single_assignment_name(statement) for statement in statements[:2]]
+        valid = (
+            len(assignments) == 2
+            and assignments[0] is not None
+            and assignments[1] is not None
+            and assignments[0][0] != assignments[1][0]
+            and assignments[0][1].type in {"call", "call_expression"}
+            and assignments[1][1].type in {"call", "call_expression"}
+            and _text(assignments[0][1]) == _text(assignments[1][1])
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "both locals must receive the same call expression",
+        ), context
+    if check == "expensive_work_before_none_check":
+        previous = _single_assignment_name(_previous_sibling(node))
+        condition = _field(node, "condition")
+        checked = None
+        if condition is not None and condition.type == "comparison_operator":
+            checked = _text(condition.named_children[0]) if condition.named_children else None
+        valid = (
+            previous is not None
+            and previous[1].type in {"call", "call_expression"}
+            and checked is not None
+            and previous[0] == checked
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "the check must inspect a value produced by the immediately preceding call",
+        ), context
+    if check == "lookup_raises_in_try_body":
+        body = _field(node, "body")
+        found = body is not None and any(
+            candidate.type in {"subscript", "subscript_expression"}
+            for candidate in _walk(body)
+        )
+        return Guard(
+            name,
+            PASSED if found else FAILED,
+            "" if found else "the try body does not perform an indexed lookup",
+        ), context
+    if check == "literal_allocation_size":
+        meta = str(definition.get("meta", "COUNT"))
+        minimum = int(definition.get("minimum_size", 100000))
+        captured = capture_nodes.get(meta)
+        syntax_node = _node_at_span(tree_nodes, captured) if captured is not None else None
+        size: int | None = None
+        if syntax_node is not None and syntax_node.type == "integer":
+            try:
+                size = int(_text(syntax_node).replace("_", ""), 0)
+            except ValueError:
+                size = None
+        valid = size is not None and size >= minimum
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else f"allocation size is not an integer literal of at least {minimum}",
+        ), context
+    if check == "recursive_calls_in_same_function":
+        function = node if node.type == "function_definition" else _nearest_function(node)
+        function_name = _field(function, "name") if function is not None else None
+        parameters = _field(function, "parameters") if function is not None else None
+        parameter = captures.get(str(definition.get("parameter", "parameter")), "")
+        function_value = captures.get(str(definition.get("function", "function")), "")
+        parameter_names = set() if parameters is None else {
+            _text(candidate)
+            for candidate in parameters.named_children
+            if candidate.type == "identifier"
+        }
+        valid = (
+            function_name is not None
+            and _text(function_name) == function_value
+            and parameter in parameter_names
+        )
+        return Guard(
+            name,
+            PASSED if valid else FAILED,
+            "" if valid else "the calls must recurse into the same function with one of its parameters",
         ), context
     if check == "empty_container_condition":
         condition = _field(node, "condition")
