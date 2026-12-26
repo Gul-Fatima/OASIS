@@ -35,10 +35,26 @@ that is absent from the matched syntax. For example, `C10.S4.R1` does not
 require a loop iterable because C-style `for` loops and `while` loops have no
 iterable expression.
 
+## Guard architecture
+
+Guard checks live in `modules/energy_detection/guards/`. The package is split
+by concern: `base.py` (registry, `GuardContext`, `evaluate_guard`),
+`composition.py` (`all_of`, `any_of`, `not`), and focused modules for
+`captures`, `control`, `dataflow`, `objects`, `predicates`, `resources`, and
+`generic`. Each guard is registered under a declarative `check` name and
+returns one named `Guard` result, so composition never changes the output
+shape. Reusable, language-independent guards live in `generic.py` and resolve
+node types through `LanguageConcepts` from the adapter instead of hard-coded
+Tree-sitter node names; examples include `capture_has_concept`,
+`variable_mutated`, `value_escapes`, `call_is_constructor`,
+`call_arguments_invariant`, `loop_exit`, and `preceding_assignment`.
+`LanguageConcepts` is defined in `modules/code_understanding/adapters.py` and
+populated for Python, C++, JavaScript, Java, and C.
+
 ## Configured coverage
 
-`rules.yaml` currently has 160 executable patterns covering 76 canonical OKEB
-rule IDs: 107 Python patterns, 22 C++ patterns, and 31 JavaScript patterns.
+`rules.yaml` currently has 231 executable patterns covering 132 canonical OKEB
+rule IDs: 175 Python patterns, 24 C++ patterns, and 32 JavaScript patterns.
 `IMPLEMENTED_RULE_IDS` is derived only from configured executable patterns.
 The `/api/rules` response reports a `matcher_status` and reason for every OKEB
 rule: `implemented`, `alias`, `requires_runtime_context`,
@@ -47,6 +63,13 @@ or runtime profiling are not inferred from syntax, and static rules without a
 validated pattern are explicitly excluded from matcher coverage. Some
 implemented patterns carry unresolved guards when source alone cannot establish
 a precondition; those findings remain medium-confidence candidates.
+
+## Before/after comparison
+
+Baseline semantic comparison: 450 results, 132 implemented rule IDs, 231 patterns.
+Guard-name differences: 9 of 450 results have guard-name-only differences caused by
+previously shadowed guard names (e.g. `unused_local_assignment`, `initialization_before_early_exit`).
+All other fields (captures, rewrite_hint, guard_status, confidence, etc.) are identical.
 
 ## Detection integration
 
@@ -75,8 +98,8 @@ configured patterns return an explicit error instead of zero findings.
 ## Self-tests
 
 `GET /api/rules/selftest` and `python -m modules.energy_detection.selftest`
-run positive, negative, guard, and edge cases for all 76 configured rule IDs
-(284 cases), plus overlap checks that ensure distinct rules are not suppressed.
+run positive, negative, guard, and edge cases for all 132 configured rule IDs
+(438 cases), plus overlap checks that ensure distinct rules are not suppressed.
 Test examples include C-style and `while` loops for `C10.S4.R1` and self-only
 methods for `C2.S2.R1`. A passing self-test means the rule was reported (or not
 reported) as expected; it does not measure energy.

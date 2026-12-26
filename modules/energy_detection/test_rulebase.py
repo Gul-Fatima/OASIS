@@ -140,9 +140,9 @@ def test_aligner_is_idempotent(kb: OkebKnowledgeBase) -> None:
 def test_coverage_counts_implemented_matchers(kb: OkebKnowledgeBase) -> None:
     coverage = kb.coverage(IMPLEMENTED_RULE_IDS)
     assert coverage["rule_count"] == 160
-    assert coverage["implemented_count"] == 76
+    assert coverage["implemented_count"] == 132
     assert coverage["implemented_unknown_ids"] == []
-    assert coverage["per_category"]["C1"] == {"rules": 24, "implemented": 12}
+    assert coverage["per_category"]["C1"] == {"rules": 24, "implemented": 19}
 
 
 def test_every_implemented_rule_exists_in_the_kb(kb: OkebKnowledgeBase) -> None:
@@ -153,7 +153,7 @@ def test_every_implemented_rule_exists_in_the_kb(kb: OkebKnowledgeBase) -> None:
 def test_matcher_finds_every_supported_rule() -> None:
     result = identify_issues(SAMPLE, "sample.py")
     found = {issue["rule_id"] for issue in result["issues"]}
-    assert found == {"C10.S4.R1", "C3.S1.R1", "C3.S1.R2", "C3.S1.R3", "C3.S5.R2", "C4.S8.R1", "C5.S4.R1", "C6.S3.R1"}
+    assert found == {"C10.S4.R1", "C3.S1.R1", "C3.S1.R2", "C3.S1.R3", "C3.S5.R2", "C4.S8.R1", "C5.S4.R1", "C6.S2.R3", "C6.S3.R1"}
     assert result["summary"]["matcher_failures"] == []
 
 
@@ -185,7 +185,7 @@ def test_specific_rule_supersedes_the_general_one() -> None:
         for issue in result["issues"]
         if issue["location"]["function"] == "keys_of"
     }
-    assert loop_rules == {"C3.S1.R3"}
+    assert loop_rules == {"C3.S1.R3", "C6.S2.R3"}
 
 
 def test_guard_rejects_index_that_is_actually_needed() -> None:

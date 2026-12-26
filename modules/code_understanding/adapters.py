@@ -31,11 +31,64 @@ _IO_NAMES = frozenset({
 })
 
 
+@dataclass(frozen=True)
+class LanguageConcepts:
+    """Common semantic node-type sets used by reusable analysis guards.
+
+    Guards ask for concepts such as ``loops`` or ``strings`` instead of
+    hard-coding one language's Tree-sitter node names. Each language adapter
+    owns the mapping from those concepts to its own grammar.
+    """
+
+    loops: frozenset[str]
+    for_loops: frozenset[str]
+    functions: frozenset[str]
+    classes: frozenset[str]
+    calls: frozenset[str]
+    conditionals: frozenset[str]
+    blocks: frozenset[str]
+    statements: frozenset[str]
+    terminators: frozenset[str]
+    break_continue: frozenset[str]
+    identifiers: frozenset[str]
+    name_identifiers: frozenset[str]
+    assignments: frozenset[str]
+    updates: frozenset[str]
+    expression_statements: frozenset[str]
+    arithmetic_expressions: frozenset[str]
+    strings: frozenset[str]
+    numbers: frozenset[str]
+    floats: frozenset[str]
+    integers: frozenset[str]
+    booleans: frozenset[str]
+    nulls: frozenset[str]
+    character_literals: frozenset[str]
+    simple_literals: frozenset[str]
+    literal_nodes: frozenset[str]
+    lists: frozenset[str]
+    collections: frozenset[str]
+    members: frozenset[str]
+    subscripts: frozenset[str]
+    simple_conditions: frozenset[str]
+    simple_expressions: frozenset[str]
+
+    @property
+    def assignment_like(self) -> frozenset[str]:
+        return self.assignments | self.updates
+
+    @property
+    def literal_values(self) -> frozenset[str]:
+        return self.strings | self.numbers | self.booleans | self.nulls | self.character_literals
+
+
 @dataclass
 class LanguageAdapter:
     """Everything the generic walker needs for one language."""
 
     language: str
+
+    # Common semantic node-type sets (loaded per language below)
+    concepts: LanguageConcepts = None  # type: ignore[assignment]
 
     # tree-sitter Language object (grammar)
     grammar: object = None  # tree_sitter.Language
@@ -241,6 +294,220 @@ def _noop_complexity(source: str) -> dict[tuple[str, int], int]:
 
 # --- Adapter builders ---
 
+_COMMON_LOOPS = frozenset({
+    "for_statement", "for_range_loop", "while_statement",
+    "for_in_statement", "enhanced_for_statement",
+})
+_COMMON_FOR_LOOPS = frozenset({
+    "for_statement", "for_range_loop", "for_in_statement", "enhanced_for_statement",
+})
+_COMMON_FUNCTIONS = frozenset({
+    "arrow_function", "function_declaration", "function_definition",
+    "function_expression", "method_definition",
+})
+_COMMON_TERMINATORS = frozenset({
+    "return_statement", "raise_statement", "throw_statement",
+    "break_statement", "continue_statement",
+})
+_COMMON_BREAK_CONTINUE = frozenset({"break_statement", "continue_statement"})
+_COMMON_IDENTIFIERS = frozenset({"identifier"})
+_COMMON_NAME_IDENTIFIERS = frozenset({
+    "identifier", "field_identifier", "property_identifier",
+})
+_COMMON_LITERAL_NODES = frozenset({
+    "integer", "float", "number", "number_literal", "string", "string_literal",
+    "character_literal", "true", "false", "none",
+})
+
+_CONCEPTS: dict[str, LanguageConcepts] = {
+    "python": LanguageConcepts(
+        loops=_COMMON_LOOPS,
+        for_loops=_COMMON_FOR_LOOPS,
+        functions=_COMMON_FUNCTIONS,
+        classes=frozenset({"class_definition"}),
+        calls=frozenset({"call"}),
+        conditionals=frozenset({"if_statement", "elif_clause"}),
+        blocks=frozenset({"block"}),
+        statements=frozenset({
+            "expression_statement", "if_statement", "for_statement",
+            "while_statement", "return_statement", "raise_statement",
+        }),
+        terminators=_COMMON_TERMINATORS,
+        break_continue=_COMMON_BREAK_CONTINUE,
+        identifiers=_COMMON_IDENTIFIERS,
+        name_identifiers=_COMMON_NAME_IDENTIFIERS,
+        assignments=frozenset({"assignment", "augmented_assignment"}),
+        updates=frozenset({"update_expression"}),
+        expression_statements=frozenset({"expression_statement"}),
+        arithmetic_expressions=frozenset({"binary_operator"}),
+        strings=frozenset({"string", "concatenated_string", "interpolation"}),
+        numbers=frozenset({"integer", "float"}),
+        floats=frozenset({"float"}),
+        integers=frozenset({"integer"}),
+        booleans=frozenset({"true", "false"}),
+        nulls=frozenset({"none"}),
+        character_literals=frozenset(),
+        simple_literals=frozenset({
+            "integer", "float", "string", "true", "false", "none",
+        }),
+        literal_nodes=_COMMON_LITERAL_NODES,
+        lists=frozenset({"list"}),
+        collections=frozenset({
+            "list", "list_comprehension", "dictionary", "set", "tuple",
+            "set_comprehension", "dictionary_comprehension", "generator_expression",
+        }),
+        members=frozenset({"attribute"}),
+        subscripts=frozenset({"subscript"}),
+        simple_conditions=frozenset({"identifier", "true", "false", "integer"}),
+        simple_expressions=frozenset({"identifier", "attribute", "field_expression", "member_expression"}),
+    ),
+    "cpp": LanguageConcepts(
+        loops=_COMMON_LOOPS,
+        for_loops=_COMMON_FOR_LOOPS,
+        functions=_COMMON_FUNCTIONS,
+        classes=frozenset({"class_specifier", "struct_specifier"}),
+        calls=frozenset({"call_expression"}),
+        conditionals=frozenset({"if_statement"}),
+        blocks=frozenset({"compound_statement"}),
+        statements=frozenset({
+            "declaration", "expression_statement", "if_statement", "for_statement",
+            "while_statement", "return_statement", "throw_statement",
+        }),
+        terminators=_COMMON_TERMINATORS,
+        break_continue=_COMMON_BREAK_CONTINUE,
+        identifiers=_COMMON_IDENTIFIERS,
+        name_identifiers=_COMMON_NAME_IDENTIFIERS,
+        assignments=frozenset({"assignment_expression"}),
+        updates=frozenset({"update_expression"}),
+        expression_statements=frozenset({"expression_statement"}),
+        arithmetic_expressions=frozenset({"binary_expression"}),
+        strings=frozenset({"string_literal"}),
+        numbers=frozenset({"number_literal"}),
+        floats=frozenset({"number_literal"}),
+        integers=frozenset({"number_literal"}),
+        booleans=frozenset({"true", "false"}),
+        nulls=frozenset({"null", "none"}),
+        character_literals=frozenset({"character_literal"}),
+        simple_literals=frozenset({
+            "number_literal", "string_literal", "character_literal",
+            "true", "false", "null", "none",
+        }),
+        literal_nodes=_COMMON_LITERAL_NODES,
+        lists=frozenset({"initializer_list"}),
+        collections=frozenset({"initializer_list", "compound_literal_expression", "new_expression"}),
+        members=frozenset({"field_expression"}),
+        subscripts=frozenset({"subscript_expression"}),
+        simple_conditions=frozenset({"identifier", "true", "false", "integer"}),
+        simple_expressions=frozenset({"identifier", "attribute", "field_expression", "member_expression"}),
+    ),
+    "javascript": LanguageConcepts(
+        loops=_COMMON_LOOPS,
+        for_loops=_COMMON_FOR_LOOPS,
+        functions=_COMMON_FUNCTIONS,
+        classes=frozenset({"class_declaration"}),
+        calls=frozenset({"call_expression"}),
+        conditionals=frozenset({"if_statement"}),
+        blocks=frozenset({"statement_block"}),
+        statements=frozenset({
+            "lexical_declaration", "variable_declaration", "expression_statement",
+            "if_statement", "for_statement", "while_statement",
+            "return_statement", "throw_statement",
+        }),
+        terminators=_COMMON_TERMINATORS,
+        break_continue=_COMMON_BREAK_CONTINUE,
+        identifiers=_COMMON_IDENTIFIERS,
+        name_identifiers=_COMMON_NAME_IDENTIFIERS,
+        assignments=frozenset({"assignment_expression", "augmented_assignment_expression"}),
+        updates=frozenset({"update_expression"}),
+        expression_statements=frozenset({"expression_statement"}),
+        arithmetic_expressions=frozenset({"binary_expression"}),
+        strings=frozenset({"string", "template_string"}),
+        numbers=frozenset({"number"}),
+        floats=frozenset({"number"}),
+        integers=frozenset({"number"}),
+        booleans=frozenset({"true", "false"}),
+        nulls=frozenset({"null", "none"}),
+        character_literals=frozenset(),
+        simple_literals=frozenset({
+            "number", "string", "true", "false", "null", "none",
+        }),
+        literal_nodes=_COMMON_LITERAL_NODES,
+        lists=frozenset({"array"}),
+        collections=frozenset({"array", "object", "new_expression"}),
+        members=frozenset({"member_expression"}),
+        subscripts=frozenset({"subscript_expression"}),
+        simple_conditions=frozenset({"identifier", "true", "false", "integer"}),
+        simple_expressions=frozenset({"identifier", "attribute", "field_expression", "member_expression"}),
+    ),
+    "java": LanguageConcepts(
+        loops=frozenset({"for_statement", "enhanced_for_statement", "while_statement", "do_statement"}),
+        for_loops=frozenset({"for_statement", "enhanced_for_statement"}),
+        functions=frozenset({"method_declaration", "constructor_declaration"}),
+        classes=frozenset({"class_declaration", "interface_declaration", "enum_declaration"}),
+        calls=frozenset({"method_invocation"}),
+        conditionals=frozenset({"if_statement"}),
+        blocks=frozenset({"block"}),
+        statements=frozenset({"local_variable_declaration", "expression_statement", "if_statement", "for_statement", "while_statement", "return_statement", "throw_statement"}),
+        terminators=_COMMON_TERMINATORS,
+        break_continue=_COMMON_BREAK_CONTINUE,
+        identifiers=_COMMON_IDENTIFIERS,
+        name_identifiers=_COMMON_NAME_IDENTIFIERS,
+        assignments=frozenset({"assignment_expression"}),
+        updates=frozenset({"update_expression"}),
+        expression_statements=frozenset({"expression_statement"}),
+        arithmetic_expressions=frozenset({"binary_expression"}),
+        strings=frozenset({"string_literal"}),
+        numbers=frozenset({"decimal_integer_literal", "hex_integer_literal", "decimal_floating_point_literal"}),
+        floats=frozenset({"decimal_floating_point_literal"}),
+        integers=frozenset({"decimal_integer_literal", "hex_integer_literal"}),
+        booleans=frozenset({"true", "false"}),
+        nulls=frozenset({"null_literal", "none"}),
+        character_literals=frozenset({"character_literal"}),
+        simple_literals=frozenset({"decimal_integer_literal", "decimal_floating_point_literal", "string_literal", "character_literal", "true", "false", "null_literal"}),
+        literal_nodes=_COMMON_LITERAL_NODES,
+        lists=frozenset({"array_initializer"}),
+        collections=frozenset({"array_initializer", "new_array_expression", "new_object_expression"}),
+        members=frozenset({"field_access"}),
+        subscripts=frozenset({"array_access"}),
+        simple_conditions=frozenset({"identifier", "true", "false", "integer"}),
+        simple_expressions=frozenset({"identifier", "attribute", "field_expression", "member_expression"}),
+    ),
+    "c": LanguageConcepts(
+        loops=frozenset({"for_statement", "while_statement", "do_statement"}),
+        for_loops=frozenset({"for_statement"}),
+        functions=frozenset({"function_definition"}),
+        classes=frozenset(),
+        calls=frozenset({"call_expression"}),
+        conditionals=frozenset({"if_statement"}),
+        blocks=frozenset({"compound_statement"}),
+        statements=frozenset({"declaration", "expression_statement", "if_statement", "for_statement", "while_statement", "return_statement"}),
+        terminators=_COMMON_TERMINATORS,
+        break_continue=_COMMON_BREAK_CONTINUE,
+        identifiers=_COMMON_IDENTIFIERS,
+        name_identifiers=_COMMON_NAME_IDENTIFIERS,
+        assignments=frozenset({"assignment_expression"}),
+        updates=frozenset({"update_expression"}),
+        expression_statements=frozenset({"expression_statement"}),
+        arithmetic_expressions=frozenset({"binary_expression"}),
+        strings=frozenset({"string_literal"}),
+        numbers=frozenset({"number_literal"}),
+        floats=frozenset({"number_literal"}),
+        integers=frozenset({"number_literal"}),
+        booleans=frozenset({"true", "false"}),
+        nulls=frozenset({"null", "none"}),
+        character_literals=frozenset({"character_literal"}),
+        simple_literals=frozenset({"number_literal", "string_literal", "character_literal", "true", "false", "none"}),
+        literal_nodes=_COMMON_LITERAL_NODES,
+        lists=frozenset({"initializer_list"}),
+        collections=frozenset({"initializer_list", "compound_literal_expression"}),
+        members=frozenset({"field_expression"}),
+        subscripts=frozenset({"subscript_expression"}),
+        simple_conditions=frozenset({"identifier", "true", "false", "integer"}),
+        simple_expressions=frozenset({"identifier", "attribute", "field_expression", "member_expression"}),
+    ),
+}
+
+
 def _build_python() -> LanguageAdapter:
     """Build Python adapter from JSON config."""
     import tree_sitter_python
@@ -254,6 +521,7 @@ def _build_python() -> LanguageAdapter:
     return LanguageAdapter(
         language="python",
         grammar=grammar,
+        concepts=_CONCEPTS["python"],
         function_types=frozenset(nt.get("function_types", ["function_definition"])),
         class_types=frozenset(nt.get("class_types", ["class_definition"])),
         loop_types=frozenset(nt.get("loop_types", ["for_statement", "while_statement"])),
@@ -285,6 +553,7 @@ def _build_java() -> LanguageAdapter:
     return LanguageAdapter(
         language="java",
         grammar=grammar,
+        concepts=_CONCEPTS["java"],
         function_types=frozenset(nt.get("function_types", ["method_declaration", "constructor_declaration"])),
         class_types=frozenset(nt.get("class_types", ["class_declaration", "interface_declaration", "enum_declaration"])),
         loop_types=frozenset(nt.get("loop_types", ["for_statement", "while_statement", "do_statement", "enhanced_for_statement"])),
@@ -311,6 +580,7 @@ def _build_c() -> LanguageAdapter:
     return LanguageAdapter(
         language="c",
         grammar=grammar,
+        concepts=_CONCEPTS["c"],
         function_types=frozenset(nt.get("function_types", ["function_definition"])),
         class_types=frozenset(nt.get("class_types", [])),
         loop_types=frozenset(nt.get("loop_types", ["for_statement", "while_statement", "do_statement"])),
@@ -337,6 +607,7 @@ def _build_cpp() -> LanguageAdapter:
     return LanguageAdapter(
         language="cpp",
         grammar=grammar,
+        concepts=_CONCEPTS["cpp"],
         function_types=frozenset(nt.get("function_types", ["function_definition"])),
         class_types=frozenset(nt.get("class_types", ["class_specifier", "struct_specifier"])),
         loop_types=frozenset(nt.get("loop_types", [
@@ -365,6 +636,7 @@ def _build_javascript() -> LanguageAdapter:
     return LanguageAdapter(
         language="javascript",
         grammar=grammar,
+        concepts=_CONCEPTS["javascript"],
         function_types=frozenset(nt.get("function_types", ["function_declaration", "arrow_function", "function_expression", "method_definition"])),
         class_types=frozenset(nt.get("class_types", ["class_declaration"])),
         loop_types=frozenset(nt.get("loop_types", ["for_statement", "while_statement", "do_statement", "for_in_statement"])),
