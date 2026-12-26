@@ -69,6 +69,13 @@ class Candidate:
     measured_time: dict[str, Any] | None = None
     measured_resources: dict[str, Any] | None = None
     final_status: str = "PREDICTED"
+    # Structured outputs from the LangChain/Gemini workflow (predictions only).
+    expected_performance_benefits: str = ""
+    expected_energy_benefits: str = ""
+    correctness_risks: list[str] = field(default_factory=list)
+    trade_offs: list[str] = field(default_factory=list)
+    validation_requirements: list[str] = field(default_factory=list)
+    structured_candidate_id: str = ""
     created_at: str = field(default_factory=_now)
 
     def to_dict(self) -> dict[str, Any]:
@@ -92,6 +99,12 @@ class Candidate:
             "measured_time": self.measured_time,
             "measured_resources": self.measured_resources,
             "final_status": self.final_status,
+            "expected_performance_benefits": self.expected_performance_benefits,
+            "expected_energy_benefits": self.expected_energy_benefits,
+            "correctness_risks": self.correctness_risks,
+            "trade_offs": self.trade_offs,
+            "validation_requirements": self.validation_requirements,
+            "structured_candidate_id": self.structured_candidate_id,
             "created_at": self.created_at,
             # Explicit reminder for the UI: nothing measured yet.
             "measurement_available": self.measured_energy is not None,
@@ -160,6 +173,28 @@ class CandidateGenerator:
                 "No energy smell detections were provided; nothing to optimise."
             )
 
+        # Use the LangChain Gemini workflow when available (default) and keep
+        # the existing manual client path for other providers or fallback.
+        from modules.config import get_env_bool
+
+        if self._uses_langchain_gemini() and get_env_bool(
+            "OASIS_USE_LANGCHAIN_GEMINI", True
+        ):
+            from modules.candidate_generation.ai_optimization import (
+                LangChainOptimizer,
+                langchain_available,
+            )
+
+            if langchain_available():
+                optimizer = LangChainOptimizer()
+                return optimizer.generate(
+                    source_code=source_code,
+                    detections=detections,
+                    language=language,
+                    num_candidates=num_candidates,
+                    path=path,
+                )
+
         num_candidates = max(1, min(int(num_candidates), 5))
         parent_code_id = code_fingerprint(source_code)
         detections_text = format_detections(detections)
@@ -227,6 +262,9 @@ class CandidateGenerator:
         )
         return self.client.generate_text(prompt, system_instruction=PROMPT_SYSTEM)
 
+    def _uses_langchain_gemini(self) -> bool:
+        return getattr(self.client, "provider", None) == "gemini"
+
     # ------------------------------------------------------------
     # INTERNALS
     # ------------------------------------------------------------
@@ -241,6 +279,8 @@ class CandidateGenerator:
         language: str,
         path: str,
     ) -> Candidate | None:
+        # Legacy JSON shape; see ai_optimization.optimizer for the structured
+        # LangChain shape.
         optimized_code = raw.get("optimized_code") or raw.get("code")
         if not isinstance(optimized_code, str) or not optimized_code.strip():
             return None

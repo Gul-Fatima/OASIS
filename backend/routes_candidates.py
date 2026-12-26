@@ -28,6 +28,11 @@ from modules.candidate_generation import (
     LLMNotConfigured,
     LLMClient,
 )
+from modules.candidate_generation.ai_optimization import (
+    CandidateValidationOrchestrator,
+    evaluate_candidates,
+    langchain_available,
+)
 from modules.candidate_ranking import RankWeights, rank_candidates
 from modules.code_understanding.language_config import get_language_config_manager
 from modules.code_understanding.parser import parse_code
@@ -57,6 +62,7 @@ class GenerateRequest(BaseModel):
     detections: list[dict] = Field(default_factory=list)
     num_candidates: int = Field(default=1, ge=1, le=5)
     run_detection: bool = True
+    evaluate_candidates: bool = True
 
 
 class RankRequest(BaseModel):
@@ -114,6 +120,7 @@ class PipelineRequest(BaseModel):
     timeout: int = Field(default=300, ge=1, le=3600)
     min_improvement_percent: float = Field(default=5.0, ge=0, le=100)
     skip_benchmark: bool = False
+    evaluate_candidates: bool = True
 
 
 # ============================================================
@@ -174,7 +181,9 @@ def _sse(event: dict) -> str:
 @router.get("/llm/status")
 def llm_status() -> dict:
     """Report whether candidate generation is configured (never the key)."""
-    return LLMClient().status()
+    status = LLMClient().status()
+    status["langchain_available"] = langchain_available()
+    return status
 
 
 @router.get("/llm/models")
@@ -242,8 +251,19 @@ def generate_candidates(request: GenerateRequest) -> dict:
     except LLMError as error:
         raise _llm_error_to_http(error) from error
 
+    candidate_dicts = _candidate_dicts(candidates)
+    if request.evaluate_candidates:
+        # Optional LLM evaluation is additive metadata plus existing ranker
+        # inputs; failures are recorded and never crash generation.
+        candidate_dicts = evaluate_candidates(
+            candidate_dicts,
+            detections,
+            language=language,
+            original_code=source,
+            path=str(path),
+        )
     ranked = rank_candidates(
-        _candidate_dicts(candidates),
+        candidate_dicts,
         original_code=source,
         detection_count=len(detections),
     )
@@ -487,6 +507,19 @@ def run_pipeline(request: PipelineRequest) -> StreamingResponse:
                 )
             )
 
+            if request.evaluate_candidates:
+                yield _sse({"type": "progress", "stage": "evaluate", "percent": 22,
+                            "message": "Evaluating candidates with structured predictions…"})
+                candidates = evaluate_candidates(
+                    candidates,
+                    detections,
+                    language=language,
+                    original_code=source,
+                    path=str(path),
+                )
+                yield _sse({"type": "partial", "stage": "evaluate",
+                            "payload": {"candidates": candidates}})
+
             percent = 28
             yield _sse({"type": "progress", "stage": "rank", "percent": percent,
                         "message": "Ranking candidates by predicted impact and risk…"})
@@ -497,6 +530,9 @@ def run_pipeline(request: PipelineRequest) -> StreamingResponse:
                         "payload": {"candidates": candidates}})
 
             verification_service = VerificationService(timeout=min(request.timeout, 60))
+            validation_orchestrator = CandidateValidationOrchestrator(
+                service=verification_service
+            )
             benchmark_service = None
             if not request.skip_benchmark and request.command.strip():
                 from modules.benchmarking import BenchmarkService
@@ -516,13 +552,11 @@ def run_pipeline(request: PipelineRequest) -> StreamingResponse:
                     "message": f"Verifying candidate {position}/{total}…",
                 })
                 candidate["candidate_index"] = position
-                verification = verification_service.verify(
-                    original_code=source,
-                    candidate_code=candidate.get("source_code", ""),
-                    language=language,
-                ).to_dict()
-                candidate["verification"] = verification
-                candidate["correctness_status"] = verification["status"]
+                validated = validation_orchestrator.validate(
+                    candidate, source, language=language
+                )
+                candidate.update(validated)
+                verification = candidate["verification"]
                 yield _sse({"type": "partial", "stage": "verify",
                             "payload": {"candidate_id": candidate.get("candidate_id"),
                                         "verification": verification}})
@@ -598,6 +632,12 @@ def run_pipeline(request: PipelineRequest) -> StreamingResponse:
 
             yield _sse({"type": "progress", "stage": "report", "percent": 99,
                         "message": "Summarising results…"})
+
+            # Reflect verification failures (risk = 1.0) through the existing
+            # ranker without changing any scoring weights.
+            candidates = rank_candidates(
+                candidates, original_code=source, detection_count=len(detections)
+            )
 
             measured = [c for c in candidates if (c.get("benchmark") or {}).get("status") == "MEASURED"]
             improved = [c for c in candidates if c.get("final_status") == "IMPROVED"]

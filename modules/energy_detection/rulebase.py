@@ -35,7 +35,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from modules.energy_detection.taxonomy import ENERGY_SMELL_CATEGORIES
 
@@ -49,6 +49,16 @@ FIX_MODES = {"suggest-only", "auto-fix-candidate"}
 CLAIM_STRENGTHS = {"plausible-needs-measurement", "unproven"}
 
 REQUIRED_FIELDS = ("id", "category", "pattern", "detection", "strategy", "preconditions")
+
+# Canonical alias mapping for the OKEB source document. Alias rules keep their
+# identity in findings and audit reports, but reuse the canonical rule's
+# detector. This is the single source of truth; okeb_align.py writes the same
+# pairs into okeb.json as ``duplicate_of``.
+RULE_ALIASES: dict[str, str] = {
+    "C1.S4.R2": "C3.S2.R2",
+    "C4.S2.R1": "C1.S3.R1",
+    "C1.S7.R3": "C5.S4.R1",
+}
 
 # The knowledge base and ``taxonomy.py`` used to disagree about C11 and C12
 # (an earlier taxonomy revision replaced both categories with different
@@ -75,6 +85,49 @@ def canonical_rule_id(rule_id: str) -> str:
             category, subcategory, number = (int(part) for part in match.groups())
             return f"C{category}.S{subcategory}.R{number}"
     return value
+
+
+def _normalized_alias_map(aliases: Mapping[str, str] | None = None) -> dict[str, str]:
+    source = RULE_ALIASES if aliases is None else aliases
+    return {
+        canonical_rule_id(str(alias)): canonical_rule_id(str(target))
+        for alias, target in source.items()
+    }
+
+
+def rule_alias_target(
+    rule_id: str, aliases: Mapping[str, str] | None = None
+) -> str | None:
+    """Direct canonical target for an alias id, or None for a normal rule."""
+    return _normalized_alias_map(aliases).get(canonical_rule_id(rule_id))
+
+
+def is_alias_rule(rule_id: str, aliases: Mapping[str, str] | None = None) -> bool:
+    """True only when ``rule_id`` is a declared alias."""
+    return rule_alias_target(rule_id, aliases) is not None
+
+
+def resolve_rule_id(rule_id: str, aliases: Mapping[str, str] | None = None) -> str:
+    """Follow alias mappings to a canonical id without looping forever.
+
+    Unknown ids resolve to themselves. A cycle stops and returns the originally
+    requested canonical id so callers can report it as an unresolved alias.
+    """
+    mapping = _normalized_alias_map(aliases)
+    original = canonical_rule_id(rule_id)
+    current = original
+    seen = {current}
+    while current in mapping:
+        target = mapping[current]
+        if target in seen:
+            return original
+        seen.add(target)
+        current = target
+    return current
+
+
+# Backwards-friendly name used by callers that think in terms of aliases.
+resolve_rule_alias = resolve_rule_id
 
 
 def subcategory_id_from_rule_id(rule_id: str) -> str | None:
@@ -113,6 +166,11 @@ class OkebKnowledgeBase:
         self.by_id: dict[str, dict[str, Any]] = {
             str(rule["canonical_id"]): rule for rule in self.rules
         }
+        self.alias_map: dict[str, str] = {
+            str(rule["canonical_id"]): canonical_rule_id(str(rule["duplicate_of"]))
+            for rule in self.rules
+            if rule.get("duplicate_of")
+        }
         self.by_subcategory: dict[str, list[dict[str, Any]]] = {}
         for rule in self.rules:
             subcategory = rule.get("subcategory_id")
@@ -148,6 +206,14 @@ class OkebKnowledgeBase:
     def rule(self, rule_id: str) -> dict[str, Any] | None:
         """Look up one rule by any accepted id style."""
         return self.by_id.get(canonical_rule_id(rule_id))
+
+    def alias_target(self, rule_id: str) -> str | None:
+        """Direct canonical target declared for an alias id, or None."""
+        return self.alias_map.get(canonical_rule_id(rule_id))
+
+    def resolve_alias(self, rule_id: str) -> str:
+        """Resolve an alias chain to its final canonical id."""
+        return resolve_rule_id(rule_id, self.alias_map)
 
     def rules_for_subcategory(self, subcategory_id: str) -> list[dict[str, Any]]:
         return list(self.by_subcategory.get(subcategory_id, []))
@@ -436,7 +502,12 @@ __all__ = [
     "DEFAULT_KB_PATH",
     "OkebKnowledgeBase",
     "Problem",
+    "RULE_ALIASES",
     "canonical_rule_id",
+    "is_alias_rule",
     "load_kb",
+    "resolve_rule_alias",
+    "resolve_rule_id",
+    "rule_alias_target",
     "subcategory_id_from_rule_id",
 ]

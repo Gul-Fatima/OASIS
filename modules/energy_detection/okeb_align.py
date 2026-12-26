@@ -34,7 +34,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from modules.energy_detection.rulebase import DEFAULT_KB_PATH, canonical_rule_id
+from modules.energy_detection.rulebase import DEFAULT_KB_PATH, RULE_ALIASES, canonical_rule_id
 from modules.energy_detection.rulebase import subcategory_id_from_rule_id
 from modules.energy_detection.taxonomy import ENERGY_SMELL_CATEGORIES
 
@@ -44,11 +44,8 @@ TAXONOMY_SOURCE = "third_party/energy-smells/taxonomy.md"
 # "Recomputing Loop-Invariant Values", so it keeps the canonical entry; the
 # generic ``C1.S4`` (Repeated Computation) twin is recorded as an alias rather
 # than deleted, so its citations and prompt text stay retrievable.
-RULE_ALIASES = {
-    "C1.S4.R2": "C3.S2.R2",
-    "C4.S2.R1": "C1.S3.R1",
-    "C1.S7.R3": "C5.S4.R1",
-}
+# The mapping itself lives in rulebase.RULE_ALIASES so detection and alignment
+# share one source of truth.
 
 # Field order for rewritten rules. Unknown keys are appended after these, so a
 # future hand-added field survives an alignment run instead of being dropped.

@@ -27,7 +27,12 @@ from modules.energy_detection.guards.base import (
     GuardContext,
     evaluate_guard,
 )
-from modules.energy_detection.rulebase import canonical_rule_id, load_kb
+from modules.energy_detection.rulebase import (
+    RULE_ALIASES,
+    canonical_rule_id,
+    load_kb,
+    resolve_rule_id,
+)
 
 
 RULES_PATH = Path(__file__).with_name("rules.yaml")
@@ -304,8 +309,14 @@ def identify_issues(
     source: str,
     path: str = "<string>",
     language: str = "python",
+    rule_ids: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Find configured ast-grep patterns and join them to OKEB.
+
+    When ``rule_ids`` is given, aliases are resolved before pattern matching and
+    only the canonical patterns are executed. A finding for an alias request
+    keeps the alias id and adds canonical metadata; if both the alias and its
+    canonical rule are requested, one finding is reported for the canonical id.
 
     Returns the stable ``{"file", "language", "issues", "summary"}`` shape.
     """
@@ -318,6 +329,30 @@ def identify_issues(
         raise ValueError(
             f"Unsupported matcher language {language!r}; configured languages: "
             f"{', '.join(MATCHER_LANGUAGES)}"
+        )
+
+    kb = load_kb()
+    alias_requests: dict[str, str] = {}
+    if rule_ids is not None:
+        alias_map = {**RULE_ALIASES, **kb.alias_map}
+        requested_ids = [canonical_rule_id(str(rule_id).strip()) for rule_id in rule_ids]
+        explicit_canonical: set[str] = set()
+        alias_by_target: dict[str, str] = {}
+        resolved_requested: set[str] = set()
+        for requested_id in requested_ids:
+            target = resolve_rule_id(requested_id, alias_map)
+            resolved_requested.add(target)
+            if requested_id == target:
+                explicit_canonical.add(requested_id)
+            else:
+                alias_by_target.setdefault(target, requested_id)
+        for target in explicit_canonical:
+            alias_by_target.pop(target, None)
+        alias_requests = alias_by_target
+        language_patterns = tuple(
+            pattern
+            for pattern in language_patterns
+            if pattern.rule_id in resolved_requested
         )
 
     adapter = get_adapter(resolved_language)
@@ -348,7 +383,6 @@ def identify_issues(
     for match in raw:
         rules_by_node.setdefault(match.node.start_byte, set()).add(match.rule_id)
 
-    kb = load_kb()
     seen: set[tuple[str, int]] = set()
     issues: list[dict[str, Any]] = []
     for match in sorted(raw, key=lambda item: (_line(item.node), item.rule_id)):
@@ -367,12 +401,12 @@ def identify_issues(
         if match.rule_id in superseded:
             continue
 
-        rule = kb.rule(match.rule_id)
+        reported_rule_id = alias_requests.get(match.rule_id, match.rule_id)
+        rule = kb.rule(reported_rule_id) or kb.rule(match.rule_id)
         derived = (rule or {}).get("derived") or {}
         line = _line(match.node)
-        issues.append(
-            {
-                "rule_id": canonical_rule_id(match.rule_id),
+        issue = {
+                "rule_id": canonical_rule_id(reported_rule_id),
                 "category_id": (rule or {}).get("category_id"),
                 "category_name": (rule or {}).get("category_name"),
                 "subcategory_id": (rule or {}).get("subcategory_id"),
@@ -396,8 +430,12 @@ def identify_issues(
                 "expected_benefit": (rule or {}).get("expected_benefit", ""),
                 "fix_mode": derived.get("fix_mode", ""),
                 "kb_rule_found": rule is not None,
-            }
-        )
+        }
+        if reported_rule_id != match.rule_id:
+            issue["canonical_rule_id"] = canonical_rule_id(match.rule_id)
+            issue["alias"] = True
+            issue["detection_source"] = "canonical"
+        issues.append(issue)
 
     summary = {
         "issue_count": len(issues),
@@ -415,47 +453,94 @@ def identify_issues(
     }
 
 
-def audit_rule_coverage() -> dict[str, Any]:
-    """Report executable, aliased, and not-yet-supported OKEB rule IDs."""
-    kb = load_kb()
+def audit_rule_coverage(kb: Any | None = None) -> dict[str, Any]:
+    """Report executable, aliased, and not-yet-supported OKEB rule IDs.
+
+    ``status`` keeps the existing public vocabulary (``implemented``, ``alias``,
+    ...). ``audit_status`` separates actual pattern implementation from alias
+    resolution: ``implemented_static``, ``implemented_context``,
+    ``implemented_profiling``, ``alias_resolved``, ``alias_unresolved``, or
+    ``not_implemented``.
+    """
+    kb = load_kb() if kb is None else kb
     configured = set(IMPLEMENTED_RULE_IDS)
-    audit_rules: list[dict[str, str]] = []
+    alias_map = {**RULE_ALIASES, **kb.alias_map}
+    audit_rules: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
+    audit_counts: dict[str, int] = {}
 
     for rule in kb.rules:
         rule_id = str(rule["canonical_id"])
         mode = str((rule.get("derived") or {}).get("detection_mode", "static"))
         duplicate_of = rule.get("duplicate_of")
+        alias = bool(duplicate_of)
+        canonical_target: str | None = rule_id
+        resolved = True
+
         if rule_id in configured:
             status = "implemented"
+            audit_status = {
+                "static": "implemented_static",
+                "hybrid": "implemented_context",
+                "profiling": "implemented_profiling",
+            }.get(mode, "implemented_static")
             reason = "Validated ast-grep pattern is configured."
         elif duplicate_of:
-            status = "alias"
-            reason = f"Declared duplicate of {canonical_rule_id(str(duplicate_of))}; no duplicate pattern is configured."
+            canonical_target = resolve_rule_id(rule_id, alias_map)
+            resolved = canonical_target in kb.by_id and canonical_target != rule_id
+            if resolved:
+                status = "alias"
+                audit_status = "alias_resolved"
+                reason = (
+                    f"Declared duplicate of {canonical_target}; reuses the canonical "
+                    "rule's detector and is not a separate implementation."
+                )
+            else:
+                status = "alias_unresolved"
+                audit_status = "alias_unresolved"
+                reason = (
+                    f"Declared duplicate of {canonical_rule_id(str(duplicate_of))}, "
+                    "which is not a resolvable canonical rule."
+                )
         elif mode == "profiling":
             status = "requires_profiling"
+            audit_status = "not_implemented"
+            resolved = False
             reason = "Requires runtime profiling; static source patterns cannot establish this rule."
         elif mode == "hybrid":
             status = "requires_runtime_context"
+            audit_status = "not_implemented"
+            resolved = False
             reason = "Requires runtime or workload context in addition to source structure."
         else:
             status = "not_implemented"
+            audit_status = "not_implemented"
+            resolved = False
             reason = "No validated static pattern is configured; this rule is not claimed as detected."
 
         counts[status] = counts.get(status, 0) + 1
+        audit_counts[audit_status] = audit_counts.get(audit_status, 0) + 1
         audit_rules.append(
             {
                 "rule_id": rule_id,
                 "status": status,
+                "audit_status": audit_status,
                 "reason": reason,
                 "detection_mode": mode,
+                "alias": alias,
+                "resolved": resolved,
+                "canonical_rule_id": canonical_target,
             }
         )
 
     return {
         "rule_count": len(audit_rules),
         "implemented_count": counts.get("implemented", 0),
+        "alias_count": sum(1 for rule in audit_rules if rule["alias"]),
+        "alias_resolved_count": audit_counts.get("alias_resolved", 0),
+        "alias_unresolved_count": audit_counts.get("alias_unresolved", 0),
         "status_counts": dict(sorted(counts.items())),
+        "audit_status_counts": dict(sorted(audit_counts.items())),
         "rules": audit_rules,
     }
 
