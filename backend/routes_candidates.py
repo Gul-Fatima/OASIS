@@ -170,6 +170,19 @@ def _candidate_dicts(candidates: list[Any]) -> list[dict]:
     ]
 
 
+def _generation_metadata(candidates: list[dict]) -> dict[str, Any]:
+    """Report the actual backend used for the generated candidates."""
+    first = candidates[0] if candidates else {}
+    return {
+        "llm_provider": first.get("llm_provider", ""),
+        "llm_framework": first.get("llm_framework", ""),
+        "generation_backend": first.get("generation_backend", ""),
+        "langchain_used": bool(first.get("langchain_used", False)),
+        "fallback_used": bool(first.get("fallback_used", False)),
+        "fallback_reason": first.get("fallback_reason", ""),
+    }
+
+
 def _sse(event: dict) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
@@ -272,6 +285,7 @@ def generate_candidates(request: GenerateRequest) -> dict:
         "file_path": str(path),
         "language": language,
         "model": generator.client.model,
+        **_generation_metadata(ranked),
         "detections": detections,
         "detection_summary": summarise_detections(detections),
         "matcher_failures": matcher_failures,
@@ -649,6 +663,7 @@ def run_pipeline(request: PipelineRequest) -> StreamingResponse:
                     "project_path": project_path,
                     "language": language,
                     "model": generator.client.model,
+                    **_generation_metadata(candidates),
                     "detections": detections,
                     "detection_summary": summarise_detections(detections),
                     "matcher_failures": matcher_failures,

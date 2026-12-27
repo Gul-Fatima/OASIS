@@ -23,13 +23,44 @@ from modules.candidate_generation.ai_optimization.schemas import (
     OptimizationCandidateModel,
 )
 from modules.candidate_generation.generator import (
+    FALLBACK_CHANGE_DESCRIPTION,
     IMPACT_WEIGHTS,
     Candidate,
     code_fingerprint,
+    generate_code_diff,
 )
 from modules.candidate_generation.llm_client import LLMError, LLMNotConfigured
 
 logger = logging.getLogger(__name__)
+
+
+def _langchain_metadata() -> dict[str, Any]:
+    return {
+        "llm_provider": "gemini",
+        "llm_framework": "langchain",
+        "generation_backend": "LangChainOptimizer",
+        "langchain_used": True,
+        "fallback_used": False,
+        "fallback_reason": "",
+    }
+
+
+def _validate_candidate_collection(collection: CandidateCollection) -> None:
+    """Reject schema-valid responses that carry no candidate source code."""
+    if collection.candidates:
+        if all(
+            not (candidate.source_code or "").strip()
+            for candidate in collection.candidates
+        ):
+            raise ValueError(
+                "The model returned candidate entries with empty source_code."
+            )
+        return
+    if collection.no_safe_optimization:
+        return
+    raise ValueError(
+        "The model returned a valid response without candidate entries."
+    )
 
 
 def candidate_model_to_candidate(
@@ -59,11 +90,28 @@ def candidate_model_to_candidate(
     strategy = explanation.splitlines()[0][:160] if explanation else "LLM optimization"
 
     changes_made: list[dict[str, Any]] = []
-    for rule_id in target_rule_ids:
+    for change in model.changes_made:
+        description = (change.description or "").strip()
+        before = (change.before or "").strip()
+        after = (change.after or "").strip()
+        if not (description or before or after):
+            continue
         changes_made.append(
             {
-                "smell_id": rule_id,
-                "description": explanation or "Applied OKEB optimization guidance.",
+                "smell_id": (change.smell_id or "").strip(),
+                "description": description or FALLBACK_CHANGE_DESCRIPTION,
+                "before": before,
+                "after": after,
+            }
+        )
+
+    if not changes_made and optimized_code != source_code.strip():
+        # Never invent changes: show a clear fallback message when the model did
+        # not return structured change details for a modified candidate.
+        changes_made.append(
+            {
+                "smell_id": "",
+                "description": FALLBACK_CHANGE_DESCRIPTION,
                 "before": "",
                 "after": "",
             }
@@ -72,6 +120,8 @@ def candidate_model_to_candidate(
     return Candidate(
         candidate_id=f"cand-{uuid.uuid4().hex[:10]}",
         source_code=optimized_code,
+        original_code=source_code,
+        code_diff=generate_code_diff(source_code, optimized_code),
         parent_code_id=parent_code_id,
         opportunity_id=opportunity_id,
         strategy=strategy,
@@ -92,6 +142,7 @@ def candidate_model_to_candidate(
         trade_offs=list(model.trade_offs),
         validation_requirements=list(model.validation_requirements),
         structured_candidate_id=model.candidate_id or f"model-candidate-{index}",
+        **_langchain_metadata(),
     )
 
 
@@ -134,11 +185,22 @@ class LangChainOptimizer:
         inputs = prepare_prompt_inputs(source_code, detections, language, path)
         inputs["num_candidates"] = num_candidates
 
+        logger.info(
+            "LangChainOptimizer generation starting: provider=gemini model=%s candidates=%d",
+            self.client.model,
+            num_candidates,
+        )
         collection = self.client.invoke_structured(
             OPTIMIZATION_PROMPT_TEMPLATE,
             CandidateCollection,
             inputs,
             max_retries=self.max_retries,
+            response_validator=_validate_candidate_collection,
+        )
+        logger.info(
+            "LangChainOptimizer response parsed: candidates=%d no_safe_optimization=%s",
+            len(collection.candidates),
+            collection.no_safe_optimization,
         )
 
         parent_code_id = code_fingerprint(source_code)
@@ -162,6 +224,11 @@ class LangChainOptimizer:
             )
             if candidate is not None:
                 candidates.append(candidate)
+            else:
+                logger.warning(
+                    "LangChainOptimizer skipped candidate %d: empty source_code",
+                    index,
+                )
 
         if not candidates and collection.no_safe_optimization:
             explanation = (
@@ -172,6 +239,8 @@ class LangChainOptimizer:
                 Candidate(
                     candidate_id=f"cand-{uuid.uuid4().hex[:10]}",
                     source_code=source_code.strip(),
+                    original_code=source_code,
+                    code_diff="",
                     parent_code_id=parent_code_id,
                     opportunity_id=opportunity_id,
                     strategy="No safe optimization",
@@ -188,13 +257,30 @@ class LangChainOptimizer:
                     validation_requirements=[
                         "No optimization was proposed; review the explanation before use."
                     ],
+                    **_langchain_metadata(),
                 )
             ]
 
         if not candidates:
-            raise LLMError("The model response contained no usable candidate code.")
+            if collection.candidates:
+                reason = (
+                    "The model returned a valid response, but candidate entries "
+                    "contained no usable source_code."
+                )
+            else:
+                reason = (
+                    "Candidate extraction failed: the model response contained "
+                    "no candidate entries."
+                )
+            logger.error("LangChainOptimizer generation failed: %s", reason)
+            raise LLMError(reason)
 
-        return candidates[:num_candidates]
+        result = candidates[:num_candidates]
+        logger.info(
+            "LangChainOptimizer generation succeeded: provider=gemini candidates=%d",
+            len(result),
+        )
+        return result
 
 
-__all__ = ["LangChainOptimizer", "candidate_model_to_candidate"]
+__all__ = ["LangChainOptimizer", "candidate_model_to_candidate", "FALLBACK_CHANGE_DESCRIPTION"]

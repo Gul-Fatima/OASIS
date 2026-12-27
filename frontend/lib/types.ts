@@ -420,7 +420,15 @@ export type DecisionResult = {
 export type Candidate = {
   candidate_id: string;
   source_code: string;
+  original_code?: string;
+  code_diff?: string;
   parent_code_id?: string;
+  llm_provider?: string;
+  llm_framework?: string;
+  generation_backend?: string;
+  langchain_used?: boolean;
+  fallback_used?: boolean;
+  fallback_reason?: string;
   opportunity_id?: string;
   strategy?: string;
   generation_method?: string;
@@ -463,6 +471,12 @@ export type GenerateResponse = {
   file_path: string;
   language: string;
   model?: string;
+  llm_provider?: string;
+  llm_framework?: string;
+  generation_backend?: string;
+  langchain_used?: boolean;
+  fallback_used?: boolean;
+  fallback_reason?: string;
   detections: Detection[];
   detection_summary: DetectionSummary;
   candidates: Candidate[];
@@ -475,6 +489,12 @@ export type PipelineResult = {
   project_path?: string;
   language: string;
   model?: string;
+  llm_provider?: string;
+  llm_framework?: string;
+  generation_backend?: string;
+  langchain_used?: boolean;
+  fallback_used?: boolean;
+  fallback_reason?: string;
   detections: Detection[];
   detection_summary: DetectionSummary;
   matcher_failures?: { matcher: string; error: string }[];

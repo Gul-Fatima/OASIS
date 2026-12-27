@@ -24,6 +24,7 @@ from .prompts import (
     prepare_prompt_inputs,
 )
 from .schemas import (
+    CandidateChangeModel,
     CandidateCollection,
     CandidateEvaluationModel,
     OptimizationCandidateModel,
@@ -31,6 +32,7 @@ from .schemas import (
 from .validator import CandidateValidationOrchestrator, apply_validation
 
 __all__ = [
+    "CandidateChangeModel",
     "CandidateCollection",
     "CandidateEvaluationModel",
     "CandidateValidationOrchestrator",

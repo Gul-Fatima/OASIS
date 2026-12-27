@@ -57,6 +57,11 @@ REQUIREMENTS:
 - Do NOT add dependencies unless strictly necessary.
 - Keep comments and docstrings unless the change requires otherwise.
 - Explain the modifications made in each candidate.
+- For each candidate, list its own concrete changes in changes_made as items
+  with: smell_id, description, before, and after. The description must be
+  specific to that candidate's modification. The before and after fields must
+  be the exact relevant snippets from the original and optimized code. If the
+  candidate makes no change, return an empty changes_made list.
 - Identify potential correctness and performance risks.
 - List trade-offs and validation requirements for each candidate.
 - Do NOT invent performance or energy measurements. State expected benefits
@@ -64,7 +69,7 @@ REQUIREMENTS:
 - If no safe optimization is possible, return the original code unchanged
   with a clear explanation and set no_safe_optimization to true.
 - Each candidate must contain: candidate_id, complete optimized source_code,
-  explanation, target_rule_ids, expected_performance_benefits,
+  explanation, changes_made, target_rule_ids, expected_performance_benefits,
   expected_energy_benefits, correctness_risks, trade_offs,
   validation_requirements, predicted_impact, and confidence.
 """,

@@ -39,12 +39,27 @@ def _normalise_impact(value: Any) -> str:
     return text if text in {"low", "medium", "high", "unknown"} else "unknown"
 
 
+class CandidateChangeModel(BaseModel):
+    """One candidate-specific modification reported by Gemini."""
+
+    smell_id: str = ""
+    description: str = ""
+    before: str = ""
+    after: str = ""
+
+    @field_validator("smell_id", "description", "before", "after", mode="before")
+    @classmethod
+    def _coerce_text(cls, value: Any) -> str:
+        return "" if value is None else str(value).strip()
+
+
 class OptimizationCandidateModel(BaseModel):
     """One optimized candidate returned by Gemini."""
 
     candidate_id: str = Field(default="")
     source_code: str
     explanation: str = ""
+    changes_made: list[CandidateChangeModel] = Field(default_factory=list)
     target_rule_ids: list[str] = Field(default_factory=list)
     expected_performance_benefits: str = ""
     expected_energy_benefits: str = ""
@@ -53,6 +68,26 @@ class OptimizationCandidateModel(BaseModel):
     validation_requirements: list[str] = Field(default_factory=list)
     predicted_impact: ImpactLevel = "unknown"
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+
+    @field_validator("changes_made", mode="before")
+    @classmethod
+    def _coerce_changes(cls, value: Any) -> list[Any]:
+        if value is None:
+            return []
+        if isinstance(value, dict):
+            value = [value]
+        if isinstance(value, str):
+            text = value.strip()
+            return [{"description": text}] if text else []
+        if not isinstance(value, (list, tuple)):
+            return []
+        changes: list[Any] = []
+        for item in value:
+            if isinstance(item, dict):
+                changes.append(item)
+            elif item is not None and str(item).strip():
+                changes.append({"description": str(item).strip()})
+        return changes
 
     @field_validator(
         "target_rule_ids",
@@ -84,7 +119,9 @@ class OptimizationCandidateModel(BaseModel):
 class CandidateCollection(BaseModel):
     """Top-level structured response with all candidates."""
 
-    candidates: list[OptimizationCandidateModel] = Field(default_factory=list)
+    # Required on purpose: an omitted list must not silently become an empty
+    # candidate set after schema validation.
+    candidates: list[OptimizationCandidateModel]
     no_safe_optimization: bool = False
     explanation: str = ""
 
@@ -141,6 +178,7 @@ class CandidateEvaluationModel(BaseModel):
 
 
 __all__ = [
+    "CandidateChangeModel",
     "CandidateCollection",
     "CandidateEvaluationModel",
     "OptimizationCandidateModel",

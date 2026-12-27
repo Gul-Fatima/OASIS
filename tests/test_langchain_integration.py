@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 from langchain_core.runnables import Runnable
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from modules.candidate_generation.ai_optimization import (
     CandidateCollection,
@@ -784,3 +784,531 @@ def test_gemini_uses_langchain_optimizer_by_default(monkeypatch):
     assert candidates == [sentinel]
     assert client.calls == 0
     assert calls and calls[0]["num_candidates"] == 2
+
+
+# ============================================================
+# 11. ORIGINAL CODE PRESERVATION AND DIFF
+# ============================================================
+
+def test_langchain_candidate_preserves_original_code_and_real_diff():
+    model = OptimizationCandidateModel.model_validate(_candidate_payload())
+
+    candidate = candidate_model_to_candidate(
+        model,
+        1,
+        source_code=SAMPLE_SOURCE,
+        parent_code_id="parent1",
+        opportunity_id="opp-parent1",
+        model_name="gemini-test",
+    )
+
+    assert candidate.original_code == SAMPLE_SOURCE
+    assert candidate.source_code == OPTIMIZED_SOURCE.strip()
+    assert "-    result = 0" in candidate.code_diff
+    assert "+    return sum(items)" in candidate.code_diff
+    data = candidate.to_dict()
+    assert data["original_code"] == SAMPLE_SOURCE
+    assert data["source_code"] == OPTIMIZED_SOURCE.strip()
+    assert data["code_diff"] == candidate.code_diff
+
+
+def test_legacy_candidate_preserves_original_code_and_real_diff():
+    client = _LegacyClient(provider="ollama")
+    generator = CandidateGenerator(client=client)
+
+    candidates = generator.generate(
+        source_code=SAMPLE_SOURCE,
+        detections=[SAMPLE_DETECTION],
+        language="python",
+        num_candidates=1,
+    )
+
+    assert candidates[0].original_code == SAMPLE_SOURCE
+    assert candidates[0].source_code == OPTIMIZED_SOURCE.strip()
+    assert "-    result = 0" in candidates[0].code_diff
+
+
+def test_identical_candidate_has_no_diff_and_no_fabricated_changes():
+    payload = _candidate_payload(
+        source_code=SAMPLE_SOURCE,
+        changes_made=[],
+    )
+    model = OptimizationCandidateModel.model_validate(payload)
+
+    candidate = candidate_model_to_candidate(
+        model,
+        1,
+        source_code=SAMPLE_SOURCE,
+        parent_code_id="parent1",
+        opportunity_id="opp-parent1",
+        model_name="gemini-test",
+    )
+
+    assert candidate.code_diff == ""
+    assert candidate.changes_made == []
+
+
+# ============================================================
+# 12. CANDIDATE-SPECIFIC CHANGES MADE
+# ============================================================
+
+def test_candidate_specific_changes_survive_structured_conversion():
+    first = OptimizationCandidateModel.model_validate(
+        _candidate_payload(
+            candidate_id="model-1",
+            changes_made=[
+                {
+                    "smell_id": "C1.S2.R1",
+                    "description": "Replaced the accumulation loop with sum().",
+                    "before": "result = result + item",
+                    "after": "return sum(items)",
+                }
+            ],
+        )
+    )
+    second = OptimizationCandidateModel.model_validate(
+        _candidate_payload(
+            candidate_id="model-2",
+            source_code="def total(items):\n    return __builtins__.sum(items)\n",
+            changes_made=[
+                {
+                    "smell_id": "C1.S2.R1",
+                    "description": "Used the explicit builtins sum attribute.",
+                    "before": "return 0",
+                    "after": "return __builtins__.sum(items)",
+                }
+            ],
+        )
+    )
+
+    converted = [
+        candidate_model_to_candidate(
+            item,
+            index,
+            source_code=SAMPLE_SOURCE,
+            parent_code_id="parent",
+            opportunity_id="opp",
+            model_name="gemini-test",
+        )
+        for index, item in enumerate((first, second), start=1)
+    ]
+
+    assert converted[0].changes_made[0]["description"] == (
+        "Replaced the accumulation loop with sum()."
+    )
+    assert converted[1].changes_made[0]["description"] == (
+        "Used the explicit builtins sum attribute."
+    )
+    assert converted[0].changes_made[0]["before"] == "result = result + item"
+    assert converted[1].changes_made[0]["after"] == "return __builtins__.sum(items)"
+    assert converted[0].changes_made != converted[1].changes_made
+    assert converted[0].to_dict()["changes_made"][0]["description"] != (
+        converted[1].to_dict()["changes_made"][0]["description"]
+    )
+
+
+def test_missing_structured_changes_use_explicit_fallback_message():
+    model = OptimizationCandidateModel.model_validate(_candidate_payload())
+    candidate = candidate_model_to_candidate(
+        model,
+        1,
+        source_code=SAMPLE_SOURCE,
+        parent_code_id="parent",
+        opportunity_id="opp",
+        model_name="gemini-test",
+    )
+
+    assert len(candidate.changes_made) == 1
+    assert candidate.changes_made[0]["description"] == (
+        "No detailed change description was returned by the model."
+    )
+
+
+# ============================================================
+# 13. GENERATION BACKEND METADATA
+# ============================================================
+
+def test_langchain_optimizer_reports_langchain_metadata():
+    client = _fake_llm_client(config={"candidates": [_candidate_payload()]})
+    optimizer = LangChainOptimizer(client=client)
+
+    candidates = optimizer.generate(
+        source_code=SAMPLE_SOURCE,
+        detections=[SAMPLE_DETECTION],
+        language="python",
+        num_candidates=1,
+        path="sample.py",
+    )
+
+    data = candidates[0].to_dict()
+    assert data["llm_provider"] == "gemini"
+    assert data["llm_framework"] == "langchain"
+    assert data["generation_backend"] == "LangChainOptimizer"
+    assert data["langchain_used"] is True
+    assert data["fallback_used"] is False
+
+
+def test_legacy_generation_reports_no_langchain_usage():
+    client = _LegacyClient(provider="ollama")
+    generator = CandidateGenerator(client=client)
+
+    candidates = generator.generate(
+        source_code=SAMPLE_SOURCE,
+        detections=[SAMPLE_DETECTION],
+        language="python",
+        num_candidates=1,
+    )
+
+    data = candidates[0].to_dict()
+    assert data["llm_provider"] == "ollama"
+    assert data["llm_framework"] == "legacy_http"
+    assert data["generation_backend"] == "LegacyLLMClient"
+    assert data["langchain_used"] is False
+    assert data["fallback_used"] is False
+
+
+def test_fallback_reports_fallback_used_when_langchain_unavailable(monkeypatch):
+    monkeypatch.setenv("OASIS_USE_LANGCHAIN_GEMINI", "true")
+    monkeypatch.setattr(
+        "modules.candidate_generation.ai_optimization.langchain_available",
+        lambda: False,
+    )
+    client = _LegacyClient(provider="gemini")
+    generator = CandidateGenerator(client=client)
+
+    candidates = generator.generate(
+        source_code=SAMPLE_SOURCE,
+        detections=[SAMPLE_DETECTION],
+        language="python",
+        num_candidates=1,
+    )
+
+    data = candidates[0].to_dict()
+    assert data["llm_provider"] == "gemini"
+    assert data["generation_backend"] == "LegacyLLMClient"
+    assert data["langchain_used"] is False
+    assert data["fallback_used"] is True
+    assert "not available" in data["fallback_reason"]
+
+
+def test_fallback_reports_fallback_used_when_flag_disabled(monkeypatch):
+    monkeypatch.setenv("OASIS_USE_LANGCHAIN_GEMINI", "false")
+    client = _LegacyClient(provider="gemini")
+    generator = CandidateGenerator(client=client)
+
+    candidates = generator.generate(
+        source_code=SAMPLE_SOURCE,
+        detections=[SAMPLE_DETECTION],
+        language="python",
+        num_candidates=1,
+    )
+
+    data = candidates[0].to_dict()
+    assert data["langchain_used"] is False
+    assert data["fallback_used"] is True
+    assert data["generation_backend"] == "LegacyLLMClient"
+    assert "OASIS_USE_LANGCHAIN_GEMINI" in data["fallback_reason"]
+
+
+def test_candidate_api_response_contains_before_after_diff_and_metadata(monkeypatch, tmp_path):
+    from backend import routes_candidates
+    from modules.candidate_generation.ai_optimization import OptimizationCandidateModel
+
+    model = OptimizationCandidateModel.model_validate(
+        _candidate_payload(
+            changes_made=[
+                {
+                    "smell_id": "C1.S2.R1",
+                    "description": "Replaced loop with sum().",
+                    "before": "result = result + item",
+                    "after": "return sum(items)",
+                }
+            ]
+        )
+    )
+    candidate = candidate_model_to_candidate(
+        model,
+        1,
+        source_code=SAMPLE_SOURCE,
+        parent_code_id="parent",
+        opportunity_id="opp",
+        model_name="gemini-test",
+    )
+
+    class FakeGenerator:
+        def __init__(self):
+            self.client = type("Client", (), {"model": "gemini-test"})()
+
+        @property
+        def is_available(self):
+            return True
+
+        def generate(self, **kwargs):
+            return [candidate]
+
+    monkeypatch.setattr(
+        routes_candidates,
+        "_read_target",
+        lambda file_path, language: (
+            tmp_path / "sample.py",
+            SAMPLE_SOURCE,
+            "python",
+            None,
+            [SAMPLE_DETECTION],
+            [],
+        ),
+    )
+    monkeypatch.setattr(routes_candidates, "CandidateGenerator", FakeGenerator)
+
+    response = routes_candidates.generate_candidates(
+        routes_candidates.GenerateRequest(
+            file_path=str(tmp_path / "sample.py"),
+            detections=[SAMPLE_DETECTION],
+            num_candidates=1,
+            evaluate_candidates=False,
+        )
+    )
+
+    assert response["llm_provider"] == "gemini"
+    assert response["llm_framework"] == "langchain"
+    assert response["generation_backend"] == "LangChainOptimizer"
+    assert response["langchain_used"] is True
+    assert response["fallback_used"] is False
+
+    returned = response["candidates"][0]
+    assert returned["original_code"] == SAMPLE_SOURCE
+    assert returned["source_code"] == OPTIMIZED_SOURCE.strip()
+    assert returned["code_diff"]
+    assert returned["changes_made"][0]["description"] == "Replaced loop with sum()."
+    assert returned["changes_made"][0]["before"] == "result = result + item"
+    assert returned["changes_made"][0]["after"] == "return sum(items)"
+    assert returned["langchain_used"] is True
+    assert returned["fallback_used"] is False
+
+
+# ============================================================
+# 7. STRUCTURED RESPONSE EXTRACTION REGRESSION TESTS
+# ============================================================
+
+def _prompt_inputs(num_candidates=1):
+    inputs = prepare_prompt_inputs(
+        SAMPLE_SOURCE, [SAMPLE_DETECTION], "python", "sample.py"
+    )
+    inputs["num_candidates"] = num_candidates
+    return inputs
+
+
+def _generate_with_payload(config):
+    optimizer = LangChainOptimizer(client=_fake_llm_client(config=config))
+    return optimizer.generate(
+        source_code=SAMPLE_SOURCE,
+        detections=[SAMPLE_DETECTION],
+        language="python",
+        num_candidates=1,
+        path="sample.py",
+    )
+
+
+def test_valid_structured_response_returns_candidate_source_code():
+    client = _RetryingClient(
+        [CandidateCollection.model_validate({"candidates": [_candidate_payload()]})]
+    )
+
+    result = client.invoke_structured(
+        OPTIMIZATION_PROMPT_TEMPLATE,
+        CandidateCollection,
+        _prompt_inputs(),
+        max_retries=0,
+    )
+
+    assert len(result.candidates) == 1
+    assert result.candidates[0].source_code == OPTIMIZED_SOURCE
+    assert client.fake_model.runnable.attempts == 1
+
+
+def test_valid_pydantic_model_response_is_converted_to_schema():
+    class _RawCollectionModel(BaseModel):
+        candidates: list[dict]
+
+    client = _RetryingClient(
+        [_RawCollectionModel(candidates=[_candidate_payload()])]
+    )
+
+    result = client.invoke_structured(
+        OPTIMIZATION_PROMPT_TEMPLATE,
+        CandidateCollection,
+        _prompt_inputs(),
+        max_retries=0,
+    )
+
+    assert result.candidates[0].source_code == OPTIMIZED_SOURCE
+    assert result.candidates[0].candidate_id == "model-1"
+
+
+def test_valid_dictionary_response_is_converted_to_schema():
+    client = _RetryingClient([{"candidates": [_candidate_payload()]}])
+
+    result = client.invoke_structured(
+        OPTIMIZATION_PROMPT_TEMPLATE,
+        CandidateCollection,
+        _prompt_inputs(),
+        max_retries=0,
+    )
+
+    assert len(result.candidates) == 1
+    assert result.candidates[0].source_code == OPTIMIZED_SOURCE
+
+
+def test_multiple_candidates_in_one_response_are_preserved():
+    second = _candidate_payload(
+        candidate_id="model-2",
+        source_code="def total(items):\n    return __builtins__.sum(items)\n",
+        explanation="Alternative implementation.",
+    )
+    client = _RetryingClient(
+        [{"candidates": [_candidate_payload(), second]}]
+    )
+
+    result = client.invoke_structured(
+        OPTIMIZATION_PROMPT_TEMPLATE,
+        CandidateCollection,
+        _prompt_inputs(num_candidates=2),
+        max_retries=0,
+    )
+
+    assert len(result.candidates) == 2
+    assert {item.candidate_id for item in result.candidates} == {"model-1", "model-2"}
+    assert result.candidates[1].source_code.startswith("def total(items):")
+
+
+def test_empty_candidate_code_is_rejected_with_clear_error():
+    with pytest.raises(LLMError) as error:
+        _generate_with_payload(
+            {"candidates": [_candidate_payload(source_code="   ")]}
+        )
+
+    message = str(error.value)
+    assert "source_code" in message
+    assert "no usable" in message or "empty" in message
+
+
+def test_missing_source_code_field_is_rejected_not_fabricated():
+    client = _RetryingClient([{"candidates": [{"explanation": "missing code"}]}])
+
+    with pytest.raises(LLMRequestError) as error:
+        client.invoke_structured(
+            OPTIMIZATION_PROMPT_TEMPLATE,
+            CandidateCollection,
+            _prompt_inputs(),
+            max_retries=0,
+        )
+
+    assert "valid structured output" in str(error.value)
+    assert "source_code" in str(error.value)
+
+
+def test_malformed_and_empty_responses_report_distinct_errors():
+    malformed = _RetryingClient([[{"unexpected": "shape"}]])
+    with pytest.raises(LLMRequestError) as malformed_error:
+        malformed.invoke_structured(
+            OPTIMIZATION_PROMPT_TEMPLATE,
+            CandidateCollection,
+            _prompt_inputs(),
+            max_retries=0,
+        )
+    assert "valid structured output" in str(malformed_error.value)
+
+    empty = _RetryingClient([None])
+    with pytest.raises(LLMRequestError) as empty_error:
+        empty.invoke_structured(
+            OPTIMIZATION_PROMPT_TEMPLATE,
+            CandidateCollection,
+            _prompt_inputs(),
+            max_retries=0,
+        )
+    assert "empty response" in str(empty_error.value)
+
+
+def test_missing_candidates_response_is_retried_and_recovered():
+    client = _RetryingClient(
+        [
+            {"no_safe_optimization": False, "explanation": "no candidates"},
+            {"candidates": [_candidate_payload()]},
+        ]
+    )
+    optimizer = LangChainOptimizer(client=client, max_retries=1)
+
+    candidates = optimizer.generate(
+        source_code=SAMPLE_SOURCE,
+        detections=[SAMPLE_DETECTION],
+        language="python",
+        num_candidates=1,
+        path="sample.py",
+    )
+
+    assert len(candidates) == 1
+    assert candidates[0].source_code == OPTIMIZED_SOURCE.strip()
+    assert client.fake_model.runnable.attempts == 2
+
+
+def test_empty_candidates_list_response_is_retried_and_recovered():
+    client = _RetryingClient(
+        [
+            {"candidates": [], "no_safe_optimization": False},
+            {"candidates": [_candidate_payload()]},
+        ]
+    )
+    optimizer = LangChainOptimizer(client=client, max_retries=1)
+
+    candidates = optimizer.generate(
+        source_code=SAMPLE_SOURCE,
+        detections=[SAMPLE_DETECTION],
+        language="python",
+        num_candidates=1,
+        path="sample.py",
+    )
+
+    assert len(candidates) == 1
+    assert client.fake_model.runnable.attempts == 2
+
+
+def test_generated_candidate_preserves_metadata_and_structured_fields():
+    candidates = _generate_with_payload({"candidates": [_candidate_payload()]})
+    candidate = candidates[0]
+
+    assert candidate.explanation == "Replaced the loop with the built-in sum."
+    assert candidate.strategy == "Replaced the loop with the built-in sum."
+    assert candidate.confidence == 0.7
+    assert candidate.predicted_impact == "medium"
+    assert candidate.predicted_impact_score == 0.7
+    assert candidate.target_smells == ["C1.S2.R1"]
+    assert candidate.llm_provider == "gemini"
+    assert candidate.llm_framework == "langchain"
+    assert candidate.generation_backend == "LangChainOptimizer"
+    assert candidate.langchain_used is True
+    assert candidate.fallback_used is False
+
+
+def test_generated_candidate_preserves_original_code_and_real_diff():
+    candidates = _generate_with_payload({"candidates": [_candidate_payload()]})
+    candidate = candidates[0]
+
+    assert candidate.original_code == SAMPLE_SOURCE
+    assert candidate.source_code == OPTIMIZED_SOURCE.strip()
+    assert candidate.code_diff
+    assert "-        result = result + item" in candidate.code_diff
+    assert "+    return sum(items)" in candidate.code_diff
+
+
+def test_generated_candidates_return_to_existing_ranking_pipeline():
+    candidates = _generate_with_payload({"candidates": [_candidate_payload()]})
+
+    ranked = rank_candidates(
+        [candidate.to_dict() for candidate in candidates],
+        original_code=SAMPLE_SOURCE,
+        detection_count=1,
+    )
+
+    assert len(ranked) == 1
+    assert ranked[0]["candidate_id"] == candidates[0].candidate_id
+    assert ranked[0]["source_code"] == OPTIMIZED_SOURCE.strip()

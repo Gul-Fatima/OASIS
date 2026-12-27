@@ -15,8 +15,10 @@ Design rules from CLAUDE.md:
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
+import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -33,6 +35,12 @@ from modules.candidate_generation.prompts import (
     PROMPT_SYSTEM,
 )
 
+logger = logging.getLogger(__name__)
+
+FALLBACK_CHANGE_DESCRIPTION = (
+    "No detailed change description was returned by the model."
+)
+
 # Predicted impact tiers -> a coarse numeric weight used by the ranker.
 IMPACT_WEIGHTS = {"low": 0.4, "medium": 0.7, "high": 1.0}
 
@@ -44,6 +52,24 @@ def _now() -> str:
 def code_fingerprint(code: str) -> str:
     """Stable short id for a piece of source code."""
     return hashlib.sha256(code.encode("utf-8")).hexdigest()[:12]
+
+
+def generate_code_diff(original_code: str, optimized_code: str) -> str:
+    """Return a unified diff of real changes, or an empty string if identical."""
+    original_text = original_code or ""
+    optimized_text = optimized_code or ""
+    if not original_text.strip() and not optimized_text.strip():
+        return ""
+    if original_text.strip() == optimized_text.strip():
+        return ""
+    diff = difflib.unified_diff(
+        original_text.splitlines(),
+        optimized_text.splitlines(),
+        fromfile="original",
+        tofile="candidate",
+        lineterm="",
+    )
+    return "\n".join(diff)
 
 
 @dataclass
@@ -76,6 +102,16 @@ class Candidate:
     trade_offs: list[str] = field(default_factory=list)
     validation_requirements: list[str] = field(default_factory=list)
     structured_candidate_id: str = ""
+    # Original source code preserved next to the optimized ``source_code``.
+    original_code: str = ""
+    code_diff: str = ""
+    # Actual generation path metadata (never inferred from configuration only).
+    llm_provider: str = ""
+    llm_framework: str = ""
+    generation_backend: str = ""
+    langchain_used: bool = False
+    fallback_used: bool = False
+    fallback_reason: str = ""
     created_at: str = field(default_factory=_now)
 
     def to_dict(self) -> dict[str, Any]:
@@ -105,6 +141,14 @@ class Candidate:
             "trade_offs": self.trade_offs,
             "validation_requirements": self.validation_requirements,
             "structured_candidate_id": self.structured_candidate_id,
+            "original_code": self.original_code,
+            "code_diff": self.code_diff,
+            "llm_provider": self.llm_provider,
+            "llm_framework": self.llm_framework,
+            "generation_backend": self.generation_backend,
+            "langchain_used": self.langchain_used,
+            "fallback_used": self.fallback_used,
+            "fallback_reason": self.fallback_reason,
             "created_at": self.created_at,
             # Explicit reminder for the UI: nothing measured yet.
             "measurement_available": self.measured_energy is not None,
@@ -177,23 +221,55 @@ class CandidateGenerator:
         # the existing manual client path for other providers or fallback.
         from modules.config import get_env_bool
 
-        if self._uses_langchain_gemini() and get_env_bool(
-            "OASIS_USE_LANGCHAIN_GEMINI", True
-        ):
-            from modules.candidate_generation.ai_optimization import (
-                LangChainOptimizer,
-                langchain_available,
-            )
+        is_gemini = self._uses_langchain_gemini()
+        use_langchain_flag = get_env_bool("OASIS_USE_LANGCHAIN_GEMINI", True)
+        fallback_reason = ""
 
-            if langchain_available():
-                optimizer = LangChainOptimizer()
-                return optimizer.generate(
-                    source_code=source_code,
-                    detections=detections,
-                    language=language,
-                    num_candidates=num_candidates,
-                    path=path,
+        if is_gemini:
+            if not use_langchain_flag:
+                fallback_reason = (
+                    "OASIS_USE_LANGCHAIN_GEMINI is false; using legacy Gemini HTTP generation."
                 )
+            else:
+                from modules.candidate_generation.ai_optimization import (
+                    LangChainOptimizer,
+                    langchain_available,
+                )
+
+                if langchain_available():
+                    logger.info(
+                        "Candidate generation starting: backend=LangChainOptimizer "
+                        "provider=gemini model=%s",
+                        getattr(self.client, "model", "unknown"),
+                    )
+                    optimizer = LangChainOptimizer()
+                    candidates = optimizer.generate(
+                        source_code=source_code,
+                        detections=detections,
+                        language=language,
+                        num_candidates=num_candidates,
+                        path=path,
+                    )
+                    logger.info(
+                        "Candidate generation succeeded: backend=LangChainOptimizer "
+                        "provider=gemini candidates=%d",
+                        len(candidates),
+                    )
+                    return candidates
+                fallback_reason = (
+                    "LangChain Gemini integration is not available; "
+                    "using legacy Gemini HTTP generation."
+                )
+
+        is_fallback = is_gemini and bool(fallback_reason)
+        if is_fallback:
+            logger.warning("LangChain fallback: %s", fallback_reason)
+
+        logger.info(
+            "Candidate generation starting: backend=LegacyLLMClient provider=%s model=%s",
+            getattr(self.client, "provider", "unknown"),
+            getattr(self.client, "model", "unknown"),
+        )
 
         num_candidates = max(1, min(int(num_candidates), 5))
         parent_code_id = code_fingerprint(source_code)
@@ -238,10 +314,22 @@ class CandidateGenerator:
                 path=path,
             )
             if candidate is not None:
+                candidate.llm_provider = getattr(self.client, "provider", "") or ""
+                candidate.llm_framework = "legacy_http"
+                candidate.generation_backend = "LegacyLLMClient"
+                candidate.langchain_used = False
+                candidate.fallback_used = is_fallback
+                candidate.fallback_reason = fallback_reason
                 candidates.append(candidate)
 
         if not candidates:
             raise LLMError("The model response contained no usable candidate code.")
+
+        logger.info(
+            "Candidate generation succeeded: backend=LegacyLLMClient provider=%s candidates=%d",
+            getattr(self.client, "provider", "unknown"),
+            len(candidates),
+        )
 
         return candidates
 
@@ -298,17 +386,29 @@ class CandidateGenerator:
         changes = raw.get("changes_made") or []
         if not isinstance(changes, list):
             changes = []
-
+        valid_changes = [c for c in changes if isinstance(c, dict)]
+        optimized_code = optimized_code.strip()
+        if not valid_changes and optimized_code != source_code.strip():
+            valid_changes = [
+                {
+                    "smell_id": "",
+                    "description": FALLBACK_CHANGE_DESCRIPTION,
+                    "before": "",
+                    "after": "",
+                }
+            ]
         return Candidate(
             candidate_id=f"cand-{uuid.uuid4().hex[:10]}",
-            source_code=optimized_code.strip(),
+            source_code=optimized_code,
+            original_code=source_code,
+            code_diff=generate_code_diff(source_code, optimized_code),
             parent_code_id=parent_code_id,
             opportunity_id=opportunity_id,
             strategy=str(raw.get("description") or raw.get("strategy") or "LLM optimization"),
             generation_method="llm",
             model=self.client.model,
             target_smells=[str(s) for s in target_smells],
-            changes_made=[c for c in changes if isinstance(c, dict)],
+            changes_made=valid_changes,
             explanation=str(raw.get("explanation", "")),
             predicted_impact=impact,
             predicted_impact_score=IMPACT_WEIGHTS.get(impact, 0.0),
@@ -331,8 +431,10 @@ def _clamp_float(value: Any, low: float, high: float) -> float:
 __all__ = [
     "Candidate",
     "CandidateGenerator",
+    "FALLBACK_CHANGE_DESCRIPTION",
     "LLMError",
     "LLMNotConfigured",
     "code_fingerprint",
     "format_detections",
+    "generate_code_diff",
 ]
