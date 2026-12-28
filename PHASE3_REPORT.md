@@ -72,8 +72,8 @@ implementations that no longer have any rule or test dependents.
 - YAML `detail` preserved on pass via `ctx.param("detail", "")` in generic guards.
 - Status semantics matched (PASSED/FAILED/UNRESOLVED) for each migrated guard.
 - Reject semantics preserved (`reject: true` retained).
-- `okeb.json` not modified.
-- 20 runtime-dependent and 5 profiling-dependent rules not implemented.
+- `okeb.json` now contains 135 active rules (original 160 preserved as `okeb_original.json`).
+- 20 runtime-dependent and 5 profiling-dependent rules removed from the active knowledge base.
 
 ## Registered guard count reconciliation
 

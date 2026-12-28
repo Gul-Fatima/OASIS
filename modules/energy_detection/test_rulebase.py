@@ -79,8 +79,8 @@ def kb() -> OkebKnowledgeBase:
 
 
 def test_kb_loads_every_rule(kb: OkebKnowledgeBase) -> None:
-    assert len(kb.rules) == 160
-    assert len(kb.by_id) == 160
+    assert len(kb.rules) == 135
+    assert len(kb.by_id) == 135
     assert len(kb.categories) == 12
 
 
@@ -139,10 +139,10 @@ def test_aligner_is_idempotent(kb: OkebKnowledgeBase) -> None:
 
 def test_coverage_counts_implemented_matchers(kb: OkebKnowledgeBase) -> None:
     coverage = kb.coverage(IMPLEMENTED_RULE_IDS)
-    assert coverage["rule_count"] == 160
+    assert coverage["rule_count"] == 135
     assert coverage["implemented_count"] == 132
     assert coverage["implemented_unknown_ids"] == []
-    assert coverage["per_category"]["C1"] == {"rules": 24, "implemented": 19}
+    assert coverage["per_category"]["C1"] == {"rules": 21, "implemented": 19}
 
 
 def test_every_implemented_rule_exists_in_the_kb(kb: OkebKnowledgeBase) -> None:

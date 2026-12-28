@@ -270,10 +270,10 @@ def test_rule_audit_reports_every_okeb_id_without_claiming_unconfigured_rules():
     audit = audit_rule_coverage()
     rule_statuses = {rule["rule_id"]: rule["status"] for rule in audit["rules"]}
 
-    assert audit["rule_count"] == 160
+    assert audit["rule_count"] == 135
     assert audit["implemented_count"] == len(IMPLEMENTED_RULE_IDS)
-    assert len(rule_statuses) == 160
+    assert len(rule_statuses) == 135
     assert rule_statuses["C1.S3.R1"] == "implemented"
     assert rule_statuses["C1.S4.R2"] == "alias"
     assert rule_statuses["C12.S1.R1"] == "implemented"
-    assert sum(audit["status_counts"].values()) == 160
+    assert sum(audit["status_counts"].values()) == 135

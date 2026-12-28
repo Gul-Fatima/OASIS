@@ -53,8 +53,17 @@ populated for Python, C++, JavaScript, Java, and C.
 
 ## Configured coverage
 
-`rules.yaml` currently has 231 executable patterns covering 132 canonical OKEB
-rule IDs: 175 Python patterns, 24 C++ patterns, and 32 JavaScript patterns.
+`rules.yaml` currently has 324 executable patterns covering 132 canonical OKEB
+rule IDs: 175 Python patterns, 67 C++ patterns, and 82 JavaScript patterns.
+
+The OKEB knowledge base has two scopes:
+
+- Original OKEB knowledge base: 160 rules (preserved as `okeb_original.json`).
+- Active OASIS knowledge base: 135 supported rule IDs (`okeb.json`), of which
+  132 are directly implemented and 3 are supported aliases.
+
+Excluded rules (20 runtime-dependent, 5 profiling-dependent) are documented
+in `EXCLUDED_OKEB_RULES.md`.
 `IMPLEMENTED_RULE_IDS` is derived only from configured executable patterns.
 The `/api/rules` response reports a `matcher_status` and reason for every OKEB
 rule: `implemented`, `alias`, `requires_runtime_context`,

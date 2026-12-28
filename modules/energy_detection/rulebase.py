@@ -1,6 +1,6 @@
 """OASIS Energy-Optimization Knowledge Base (OKEB) loader.
 
-``okeb.json`` holds 160 optimization rules. Its ``detection``, ``strategy`` and
+``okeb.json`` holds 135 supported OKEB rule IDs (active OASIS knowledge base). Its ``detection``, ``strategy`` and
 ``preconditions`` fields are prose written for humans: they describe *what to
 look for* and *what to do*, but they cannot be executed. This module turns the
 document into an indexed object that a detector can cite and a prompt builder

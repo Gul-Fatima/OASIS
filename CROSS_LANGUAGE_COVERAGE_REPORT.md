@@ -2,6 +2,8 @@
 
 ## 1. Complete language coverage matrix (132 implemented OKEB rule IDs)
 
+Note: Active OASIS knowledge base contains 135 supported rule IDs (132 directly implemented + 3 aliases). Original OKEB knowledge base: 160 rules.
+
 Status values are per unique rule ID, not per detection pattern. Python has multiple patterns for several rules; the pattern counts are reported separately in Section 3.
 
 | Rule ID | Rule description | Python | C++ | JavaScript | Justification for missing coverage |
@@ -218,7 +220,7 @@ Specialized guards reused after language-neutral generalization: `unused_local_a
 
 - Pytest: 183 passed (181 existing + 2 new).
 - Self-test: 522/522 passed, 0 failed, 0 overlap failures (438 existing + 84 new).
-- YAML configuration validation: parsed 298 patterns; 132 rule IDs preserved; `okeb.json` unchanged.
+- YAML configuration validation: parsed 324 patterns; 132 rule IDs preserved; `okeb.json` active rule count is 135.
 - Baseline semantic comparison: 98/534 entries differ. Nine are the previously documented guard-name-only differences. The remaining differences are expected new detections from the 67 added C++/JavaScript patterns and the 84 new self-test cases. No existing pattern was removed or weakened.
 
 ## 12. Remaining limitations and false-positive risks
